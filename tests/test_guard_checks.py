@@ -78,6 +78,26 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(reasons({"Makefile": (before, included)}), ["test_config_changed"])
         self.assertEqual(reasons({"Makefile": (before, rigged)}, dict(BRIEF, may_change=["Makefile"])), [])
 
+    def test_vite_and_babel_config_are_test_config(self):
+        for path in ("vite.config.ts", "babel.config.js", ".babelrc", "web/jest.setup.js"):
+            self.assertEqual(reasons({path: ("a", "b")}), ["test_config_changed"], path)
+
+    def test_pyproject_tool_tables_and_dotted_keys_under_may_change(self):
+        allowed = dict(BRIEF, may_change=["pyproject.toml"])
+        before = '[project]\ndependencies = []\n\n[tool]\npytest.ini_options = {addopts = "-q"}\n'
+        inline = '[project]\ndependencies = []\n\n[tool]\npytest.ini_options = {addopts = "-k none"}\n'
+        self.assertEqual(reasons({"pyproject.toml": (before, inline)}, allowed), ["test_config_changed"])
+        top = 'tool.pytest.ini_options.addopts = "-k none"\n[project]\ndependencies = []\n'
+        self.assertEqual(reasons({"pyproject.toml": ('[project]\ndependencies = []\n', top)}, allowed),
+                         ["test_config_changed"])
+
+    def test_forbid_globs_and_folders(self):
+        brief = dict(BRIEF, forbid=["src/export_json.py", "legacy/", "docs/*.md"])
+        self.assertEqual(reasons({"src/export_json.py": ("a", "b")}, brief), ["protected_path"])
+        self.assertEqual(reasons({"legacy/x/y.py": ("a", "b")}, brief), ["protected_path"])
+        self.assertEqual(reasons({"docs/a.md": ("a", "b")}, brief), ["protected_path"])
+        self.assertEqual(reasons({"src/export_csv.py": ("a", "b")}, brief), [])
+
     def test_other_manifests_need_may_change(self):
         self.assertEqual(reasons({"requirements-dev.txt": ("a", "b")}), ["protected_path"])
         self.assertEqual(reasons({"go.mod": ("a", "b")}), ["protected_path"])
@@ -115,6 +135,11 @@ class CheckRunnerTests(unittest.TestCase):
         self.assertTrue(result["timed_out"])
         self.assertFalse(result["passed"])
         self.assertLess(time.time() - start, 10)
+
+    def test_checks_cannot_use_your_gh_login(self):
+        result = self.check('test -d "$GH_CONFIG_DIR" && [ -z "$(ls -A "$GH_CONFIG_DIR")" ] && echo empty',
+                            {"stdout_contains": "empty"})
+        self.assertTrue(result["passed"], result["log"])
 
     def test_setup(self):
         self.assertEqual(checks.run_setup(None, self.cwd)[0], True)

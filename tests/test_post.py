@@ -24,7 +24,11 @@ FAKE_GH = textwrap.dedent('''\
     stdin = sys.stdin.read() if "--body-file" in argv else None
     with open(os.path.join(d, "log.jsonl"), "a") as f:
         f.write(json.dumps({"argv": argv, "stdin": stdin}) + "\\n")
-    if argv[:2] == ["issue", "create"]:
+    if argv[:1] == ["api"]:
+        path = os.path.join(d, "comments.jsonl")
+        if os.path.exists(path):
+            print(open(path).read(), end="")
+    elif argv[:2] == ["issue", "create"]:
         path = os.path.join(d, "next")
         n = int(open(path).read()) if os.path.exists(path) else 101
         open(path, "w").write(str(n + 1))
@@ -229,6 +233,32 @@ class PostTests(unittest.TestCase):
         self.assertEqual(posted, stamped)
         self.assertEqual(brief.validate(json.loads(posted), block=posted), [])
 
+    def test_brief_must_point_at_real_files_inside_a_repo(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.dir, check=True)
+        result = self.cli(self.write("42.json", GOOD_BUILD))
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("uses 'tests/test_csv.py', which doesn't exist", result.stderr)
+
+    def test_markdown_verdict_keeps_its_notes_when_post_restamps(self):
+        data = {k: v for k, v in GOOD_BUILD.items() if k != "issue"}
+        path = self.dir / "idea.md"
+        path.write_text("# Notes\n\nKeep me.\n\n```json\n" + brief.stamp(data) + "\n```\n")
+        self.assertEqual(self.approve(str(path)).returncode, 0)
+        text = path.read_text()
+        self.assertIn("Keep me.", text)
+        self.assertEqual(json.loads(brief.extract_block(text))["issue"], 101)
+
+    def test_rerun_skips_parts_already_posted(self):
+        self.env["FAKE_GH_LABELS"] = "awaiting-approval,approved"
+        path = self.write("42.json", GOOD_BUILD)
+        brief_id = json.loads(Path(path).read_text())["brief_id"]
+        (self.dir / "comments.jsonl").write_text(json.dumps({"body": f"<!-- gnocchi:brief --> {brief_id}"}) + "\n")
+        result = self.approve(path)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("already posted on #42", result.stdout)
+        self.assertEqual(self.comments(), [])
+        self.assertEqual([c for c in self.calls() if c["argv"][:2] == ["issue", "edit"]], [])
+
     def test_comment_records_the_approved_setup(self):
         (self.dir / ".gnocchi.json").write_text('{"setup": "npm ci"}')
         self.approve(self.write("42.json", GOOD_BUILD))
@@ -237,6 +267,8 @@ class PostTests(unittest.TestCase):
 
     def test_setup_is_found_from_a_subfolder(self):
         subprocess.run(["git", "init", "-q"], cwd=self.dir, check=True)
+        (self.dir / "tests").mkdir()
+        (self.dir / "tests" / "test_csv.py").write_text("")
         (self.dir / ".gnocchi.json").write_text('{"setup": "npm ci"}')
         sub = self.dir / "src"
         sub.mkdir()

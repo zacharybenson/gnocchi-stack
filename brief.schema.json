@@ -2,38 +2,141 @@
   "schema": 1,
   "about": "The single source of truth for gnocchi briefs. The judge reads this file every run; `gnocchi validate` enforces it. Briefs are JSON in a fenced ```json block.",
   "fields": {
-    "schema": { "type": "integer", "required": true, "enum": [1], "about": "Brief format version. The build refuses unknown versions." },
-    "brief_id": { "type": "string", "required": true, "about": "SHA-256 fingerprint computed by `gnocchi hash`, never by hand or by the AI. Use \"\" in drafts; `gnocchi validate --stamp` fills it in." },
-    "verdict": { "type": "string", "required": true, "enum": ["BUILD", "SHRINK", "NOT_YET", "NO"] },
-    "size": { "type": "string", "required": true, "enum": ["small", "large"], "about": "The interview dial setting that was used." },
-    "issue": { "type": "integer", "required": false, "about": "GitHub issue number. Omit for a typed idea; `gnocchi post` creates the issue." },
-    "title": { "type": "string", "required": true, "about": "One-line title, used when `gnocchi post` creates an issue for a typed idea." },
-    "goal": { "type": "string", "required": false, "about": "One sentence: what the user can do afterwards." },
-    "out_of_scope": { "type": "list[string]", "required": false, "about": "Things the build must not touch or add." },
-    "files_hint": { "type": "list[string]", "required": false, "about": "Globs where the change is expected." },
-    "depends_on": { "type": "list[integer]", "required": false, "about": "Issues that must be closed by a merged PR before this builds." },
-    "may_change": { "type": "list[string]", "required": false, "about": "Protected files this build may edit (dependency lists only, e.g. package.json). Shown when you approve." },
-    "reason": { "type": "string", "required": false, "about": "Why, for NOT_YET and NO; what was cut, for SHRINK. Quote the TASTE.md line it rests on when there is one." },
-    "revisit_when": { "type": "string", "required": false, "about": "For NOT_YET: the condition that would change the answer." },
-    "related": { "type": "list[object]", "required": false, "about": "Up to 3 related past issues: {\"issue\": int, \"verdict\": string, \"reason\": string}." },
-    "checks": { "type": "list[object]", "required": false, "about": "Pass/fail checks for BUILD and SHRINK. See check_fields." }
+    "schema": {
+      "type": "integer",
+      "required": true,
+      "enum": [
+        1
+      ],
+      "about": "Brief format version. The build refuses unknown versions."
+    },
+    "brief_id": {
+      "type": "string",
+      "required": true,
+      "about": "SHA-256 fingerprint computed by `gnocchi hash`, never by hand or by the AI. Use \"\" in drafts; `gnocchi validate --stamp` fills it in."
+    },
+    "verdict": {
+      "type": "string",
+      "required": true,
+      "enum": [
+        "BUILD",
+        "SHRINK",
+        "NOT_YET",
+        "NO"
+      ]
+    },
+    "size": {
+      "type": "string",
+      "required": true,
+      "enum": [
+        "small",
+        "large"
+      ],
+      "about": "The interview dial setting that was used."
+    },
+    "issue": {
+      "type": "integer",
+      "required": false,
+      "about": "GitHub issue number. Omit for a typed idea; `gnocchi post` creates the issue."
+    },
+    "title": {
+      "type": "string",
+      "required": true,
+      "about": "One-line title, used when `gnocchi post` creates an issue for a typed idea."
+    },
+    "goal": {
+      "type": "string",
+      "required": false,
+      "about": "One sentence: what the user can do afterwards."
+    },
+    "out_of_scope": {
+      "type": "list[string]",
+      "required": false,
+      "about": "Things the build must not touch or add."
+    },
+    "files_hint": {
+      "type": "list[string]",
+      "required": false,
+      "about": "Globs where the change is expected."
+    },
+    "depends_on": {
+      "type": "list[integer]",
+      "required": false,
+      "about": "Issues that must be closed by a merged PR before this builds."
+    },
+    "may_change": {
+      "type": "list[string]",
+      "required": false,
+      "about": "Protected files this build may edit (dependency lists only, e.g. package.json). Shown when you approve."
+    },
+    "forbid": {
+      "type": "list[string]",
+      "required": false,
+      "about": "Paths or globs the build must not change (the enforceable part of out_of_scope). The build is refused if it touches them."
+    },
+    "reason": {
+      "type": "string",
+      "required": false,
+      "about": "Why, for NOT_YET and NO; what was cut, for SHRINK. Quote the TASTE.md line it rests on when there is one."
+    },
+    "revisit_when": {
+      "type": "string",
+      "required": false,
+      "about": "For NOT_YET: the condition that would change the answer."
+    },
+    "related": {
+      "type": "list[object]",
+      "required": false,
+      "about": "Up to 3 related past issues: {\"issue\": int, \"verdict\": string, \"reason\": string}."
+    },
+    "checks": {
+      "type": "list[object]",
+      "required": false,
+      "about": "Pass/fail checks for BUILD and SHRINK. See check_fields."
+    }
   },
   "check_fields": {
-    "id": { "type": "string", "required": true },
-    "run": { "type": "string", "required": false, "about": "Shell command. Must call a test file or script directly, not a project script alias like `npm test`." },
-    "script": { "type": "string", "required": false, "about": "A small bash check stored in the brief itself." },
-    "pass_when": { "type": "object", "required": true, "about": "Exactly one of {\"exit\": N}, {\"stdout_contains\": \"literal\"}, {\"stdout_matches\": \"regex\"}." },
-    "uses": { "type": "list[string]", "required": false, "about": "Test or fixture files this check runs. They must exist on the base branch and the PR may not change them." },
-    "timeout_s": { "type": "integer", "required": false, "about": "Default 300. A timeout is a failure." }
+    "id": {
+      "type": "string",
+      "required": true
+    },
+    "run": {
+      "type": "string",
+      "required": false,
+      "about": "Shell command that names the test file or script it runs (it must exist in the repo). Not a project script alias like `npm test` or `make test`."
+    },
+    "script": {
+      "type": "string",
+      "required": false,
+      "about": "A small bash check stored in the brief itself."
+    },
+    "pass_when": {
+      "type": "object",
+      "required": true,
+      "about": "Exactly one of {\"exit\": N}, {\"stdout_contains\": \"literal\"}, {\"stdout_matches\": \"regex\"}."
+    },
+    "uses": {
+      "type": "list[string]",
+      "required": false,
+      "about": "Test or fixture files this check runs. They must exist on the base branch and the PR may not change them."
+    },
+    "timeout_s": {
+      "type": "integer",
+      "required": false,
+      "about": "Default 300. A timeout is a failure."
+    }
   },
   "rules": [
     "BUILD and SHRINK briefs must have goal, out_of_scope and 1 to 10 checks.",
-    "NOT_YET and NO briefs must have reason and must not have checks or may_change.",
+    "NOT_YET and NO briefs must have reason and must not have checks, may_change or forbid.",
     "SHRINK briefs must also have reason (what was cut).",
     "NOT_YET briefs must have revisit_when.",
     "Each check has exactly one of run or script, and pass_when has exactly one key: exit, stdout_contains or stdout_matches.",
     "Check ids are unique within a brief.",
-    "Paths in uses, files_hint and may_change are relative to the repo root and never contain '..'.",
+    "Commands contain no hidden control characters.",
+    "A run command names an existing test file or script, never an alias like npm test or make test.",
+    "Paths in uses, files_hint, may_change and forbid are relative to the repo root and never contain '..'.",
+    "Files in uses exist, and files_hint points into folders that exist (checked when validating inside the repo).",
     "related has at most 3 entries."
   ]
 }

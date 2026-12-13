@@ -8,6 +8,7 @@ A build must not be able to pass by changing how it's tested. So it refuses:
   Makefile test targets; Makefile variables, includes and rules unless may_change names it)
 - any other dependency-manifest change, unless the brief's `may_change` names the file
 - a lockfile change, unless its manifest is in `may_change`
+- anything the brief's `forbid` list names
 
 `guard()` returns a list of (reason, message). Empty means the diff is allowed.
 """
@@ -19,13 +20,17 @@ import re
 PROTECTED_PREFIXES = (".github/", "vendor/", "skills/judge/", ".gnocchi/")
 PROTECTED_FILES = ("TASTE.md", ".gnocchi.json")
 TEST_CONFIG_PATTERNS = (
-    "jest.config.*", "vitest.config.*", "vitest.workspace.*", "pytest.ini", "tox.ini", "noxfile.py",
+    "jest.config.*", "jest.setup.*", "vitest.config.*", "vitest.workspace.*", "vitest.setup.*", "vite.config.*",
+    "babel.config.*", ".babelrc*", ".swcrc", "setupTests.*", "pytest.ini", "tox.ini", "noxfile.py",
     ".mocharc*", "karma.conf.*", "playwright.config.*", "cypress.config.*", "conftest.py",
-    ".nycrc*", ".c8rc*", "phpunit.xml*", ".rspec",
+    ".nycrc*", ".c8rc*", "phpunit.xml*", ".rspec", "spec_helper.rb", "rails_helper.rb",
 )
 PACKAGE_JSON_TEST_KEYS = ("scripts", "jest", "vitest", "mocha", "ava", "c8", "nyc")
-PYPROJECT_TEST_TABLES = ("tool.pytest", "tool.tox", "tool.coverage", "tool.hatch.envs", "tool.nox")
-SETUP_CFG_TEST_SECTIONS = ("tool:pytest", "pytest", "tox", "coverage")
+# Under may_change, only these sections may change; anything else (any [tool.*] table, or
+# top-level dotted keys) could change how tests run, so it counts as test config.
+PYPROJECT_DEPENDENCY_TABLES = ("project", "build-system", "dependency-groups", "tool.poetry.dependencies",
+                               "tool.poetry.dev-dependencies", "tool.poetry.group", "tool.uv.sources")
+SETUP_CFG_DEPENDENCY_SECTIONS = ("metadata", "options")
 MAKEFILES = ("Makefile", "makefile", "GNUmakefile")
 MAKE_TEST_TARGET = re.compile(r"^(test|tests|check|spec|ci)([-_:.].*)?$")
 MANIFESTS = ("package.json", "pyproject.toml", "Pipfile", "Gemfile", "go.mod", "Cargo.toml",
@@ -98,6 +103,13 @@ def _json(text):
     return data if isinstance(data, dict) else None
 
 
+def _matches_forbid(path, pattern):
+    """A glob, or a folder (ending in /) that covers everything inside it."""
+    if pattern.endswith("/"):
+        return path.startswith(pattern)
+    return fnmatch.fnmatch(path, pattern) or path.startswith(pattern.rstrip("/") + "/")
+
+
 def _requirements(base):
     return fnmatch.fnmatch(base, "requirements*.txt") or fnmatch.fnmatch(base, "requirements*.in")
 
@@ -113,10 +125,13 @@ def guard(changed, read_base, read_head, brief):
             problems.append(("protected_path",
                              f"{path}: {what} changed, but the brief's may_change doesn't list it"))
 
+    forbid = [f for f in brief.get("forbid") or [] if isinstance(f, str)]
     for path in sorted(set(changed)):
         base = posixpath.basename(path)
         folder = posixpath.dirname(path)
-        if path in uses:
+        if any(_matches_forbid(path, f) for f in forbid):
+            problems.append(("protected_path", f"{path}: the brief forbids changing this"))
+        elif path in uses:
             problems.append(("test_config_changed", f"{path}: a check runs this file, so the build may not change it"))
         elif path.startswith(PROTECTED_PREFIXES) or path in PROTECTED_FILES:
             problems.append(("protected_path", f"{path}: protected path"))
@@ -134,16 +149,18 @@ def guard(changed, read_base, read_head, brief):
                 needs_may_change(path, "dependency manifest")
         elif base == "pyproject.toml":
             tables = _changed_sections(read_base(path), read_head(path), TOML_HEADER,
-                                       lambda n: _matches_table(n, PYPROJECT_TEST_TABLES))
+                                       lambda n: not _matches_table(n, PYPROJECT_DEPENDENCY_TABLES))
             if tables:
-                problems.append(("test_config_changed", f"{path}: changed [{'], ['.join(tables)}]"))
+                names = ", ".join(f"[{t}]" if t else "top-level keys" for t in tables)
+                problems.append(("test_config_changed", f"{path}: changed {names} (only dependency tables may change)"))
             else:
                 needs_may_change(path, "dependency manifest")
         elif base == "setup.cfg":
             sections = _changed_sections(read_base(path), read_head(path), INI_HEADER,
-                                         lambda n: _matches_table(n, SETUP_CFG_TEST_SECTIONS))
+                                         lambda n: not _matches_table(n, SETUP_CFG_DEPENDENCY_SECTIONS))
             if sections:
-                problems.append(("test_config_changed", f"{path}: changed [{'], ['.join(sections)}]"))
+                names = ", ".join(f"[{t}]" if t else "top-level lines" for t in sections)
+                problems.append(("test_config_changed", f"{path}: changed {names} (only dependency sections may change)"))
             else:
                 needs_may_change(path, "dependency manifest")
         elif base in MAKEFILES:

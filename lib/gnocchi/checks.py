@@ -1,38 +1,43 @@
-"""Run a brief's setup command and checks in a fresh shell with a minimal environment.
+"""Run a brief's setup command and checks in a fresh shell.
 
-Checks come from the approved brief, never from the code under test. They run
-with only a few environment variables (no GitHub or model tokens), stdin closed,
-and a timeout that kills the whole process group.
+Commands come from the approved brief, never from the code under test. They get a
+short list of environment variables (no tokens from the environment), an empty gh
+config folder (so `gh` isn't logged in), stdin closed, and a timeout that kills the
+whole process group. This is not a sandbox: they run as you, with your files.
 """
 import os
 import re
 import signal
 import subprocess
+import tempfile
 
 SAFE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "SHELL", "TERM")
 DEFAULT_TIMEOUT = 300
 SETUP_TIMEOUT = 1800
 
 
-def clean_env():
-    return {k: os.environ[k] for k in SAFE_ENV if k in os.environ}
+def clean_env(gh_config_dir):
+    env = {k: os.environ[k] for k in SAFE_ENV if k in os.environ}
+    env["GH_CONFIG_DIR"] = gh_config_dir
+    return env
 
 
 def run_shell(command, cwd, timeout):
     """Return (exit_code, stdout, stderr, timed_out). exit_code is None on timeout."""
-    proc = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=clean_env(), text=True,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            start_new_session=True)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-        return proc.returncode, out, err, False
-    except subprocess.TimeoutExpired:
+    with tempfile.TemporaryDirectory(prefix="gnocchi-gh-") as gh_config_dir:
+        proc = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=clean_env(gh_config_dir), text=True,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                start_new_session=True)
         try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        out, err = proc.communicate()
-        return None, out, err, True
+            out, err = proc.communicate(timeout=timeout)
+            return proc.returncode, out, err, False
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            out, err = proc.communicate()
+            return None, out, err, True
 
 
 def passes(pass_when, code, stdout):

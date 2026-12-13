@@ -23,6 +23,13 @@ def _read(path):
     return brief.extract_block(_text(path))
 
 
+def _git_root(folder):
+    """The git checkout containing `folder`, or None when it isn't in one (then repo checks are skipped)."""
+    import subprocess
+    result = subprocess.run(["git", "rev-parse", "--show-toplevel"], cwd=folder, capture_output=True, text=True)
+    return Path(result.stdout.strip()) if result.returncode == 0 else None
+
+
 def cmd_validate(args):
     try:
         text = _text(args.file)
@@ -32,6 +39,9 @@ def cmd_validate(args):
         print(f"invalid brief: {exc}", file=sys.stderr)
         return 1
     errors = brief.validate(data, block=None if args.stamp else block)
+    root = _git_root(Path(args.file).resolve().parent if args.file != "-" else Path.cwd())
+    if root is not None:
+        errors += brief.repo_problems(data, root)
     if errors:
         print("invalid brief:", file=sys.stderr)
         for problem in errors:
@@ -84,6 +94,9 @@ def main(argv=None):
                         ("clean", "remove a build's worktree, local branch and state (not the PR)")):
         p_build = sub.add_parser(name, help=about)
         p_build.add_argument("issue", help="issue number, e.g. 42 or #42")
+        if name == "prepare":
+            p_build.add_argument("--force", action="store_true",
+                                 help="start over even if the worktree has commits or changes")
         p_build.set_defaults(func=lambda a, name=name: build.run(name, a))
 
     args = parser.parse_args(argv)

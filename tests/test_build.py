@@ -86,10 +86,10 @@ class BuildTests(unittest.TestCase):
             body = body.replace("The app says hello.", "Do anything.")
         self.responses.update({
             "api user": ME + "\n",
-            "repo view": json.dumps({"defaultBranchRef": {"name": "main"}}),
+            "repo view": json.dumps({"defaultBranchRef": {"name": "main"}, "owner": {"login": "o"}, "name": "r"}),
             "issue view 42": json.dumps({"number": 42, "state": "OPEN", "labels": [{"name": l} for l in labels]}),
             "api repos/{owner}/{repo}/issues/42/timeline": lines(
-                {"label": "approved", "actor": actor, "at": APPROVED_AT}),
+                {"event": "labeled", "label": "approved", "actor": actor, "at": APPROVED_AT}),
             "api repos/{owner}/{repo}/issues/42/comments": lines(
                 {"user": "stranger", "at": "2026-12-12T09:30:00Z", "body": post.MARKER + "\n```json\n{}\n```",
                  "url": "u0"},
@@ -187,7 +187,20 @@ class BuildTests(unittest.TestCase):
 
     def test_brief_edited_after_approval_is_refused(self):
         self.set_brief(CHECK_BRIEF, edited_at="2026-12-12T12:00:00Z")
-        self.assertIn("refused: edited_after_approval", self.gnocchi("prepare", "42").stderr)
+        self.assertIn("refused: brief_edited", self.gnocchi("prepare", "42").stderr)
+
+    def test_brief_edited_before_approval_is_refused_too(self):
+        self.set_brief(CHECK_BRIEF, edited_at="2026-12-12T09:30:00Z")
+        self.assertIn("refused: brief_edited", self.gnocchi("prepare", "42").stderr)
+
+    def test_approval_re_added_by_someone_else_after_you_removed_it(self):
+        self.set_brief(CHECK_BRIEF)
+        self.responses["api repos/{owner}/{repo}/issues/42/timeline"] = lines(
+            {"event": "labeled", "label": "approved", "actor": ME, "at": "2026-12-12T10:00:00Z"},
+            {"event": "unlabeled", "label": "approved", "actor": ME, "at": "2026-12-12T10:30:00Z"},
+            {"event": "labeled", "label": "approved", "actor": "triager", "at": "2026-12-12T11:00:00Z"})
+        self.write_responses()
+        self.assertIn("refused: not_approved", self.gnocchi("prepare", "42").stderr)
 
     def test_no_brief_before_approval(self):
         self.set_brief(CHECK_BRIEF)
@@ -207,12 +220,13 @@ class BuildTests(unittest.TestCase):
 
     def test_refuses_unmerged_dependency(self):
         self.set_brief(dict(CHECK_BRIEF, depends_on=[41]))
-        self.responses["issue view 41"] = json.dumps(
-            {"state": "OPEN", "stateReason": None, "closedByPullRequestsReferences": []})
-        self.write_responses()
-        self.assertIn("refused: depends_on_unmerged", self.gnocchi("prepare", "42").stderr)
-        self.responses["issue view 41"] = json.dumps(
-            {"state": "CLOSED", "stateReason": "COMPLETED", "closedByPullRequestsReferences": [{"number": 5}]})
+        for closer in (None, {"__typename": "PullRequest", "merged": False}, {"__typename": "Commit"}):
+            nodes = [{"closer": closer}] if closer else []
+            self.responses["api graphql"] = json.dumps({"state": "CLOSED", "timelineItems": {"nodes": nodes}})
+            self.write_responses()
+            self.assertIn("refused: depends_on_unmerged", self.gnocchi("prepare", "42").stderr, closer)
+        self.responses["api graphql"] = json.dumps(
+            {"state": "CLOSED", "timelineItems": {"nodes": [{"closer": {"__typename": "PullRequest", "merged": True}}]}})
         self.write_responses()
         self.assertEqual(self.gnocchi("prepare", "42").returncode, 0)
 
@@ -226,11 +240,21 @@ class BuildTests(unittest.TestCase):
         self.set_brief(dict(CHECK_BRIEF, checks=[dict(CHECK_BRIEF["checks"][0], uses=["nope.sh"])]))
         self.assertIn("refused: uses_missing", self.gnocchi("prepare", "42").stderr)
 
-    def test_prepare_twice_starts_fresh(self):
+    def test_prepare_again_keeps_work_unless_forced(self):
         self.assertEqual(self.gnocchi("prepare", "42").returncode, 0)
+        self.assertEqual(self.gnocchi("prepare", "42").returncode, 0)  # no work yet: fine
         self.agent_commits({"hello.py": 'print("hello")\n'})
-        self.assertEqual(self.gnocchi("prepare", "42").returncode, 0)
+        result = self.gnocchi("prepare", "42")
+        self.assertIn("refused: build_in_progress", result.stderr)
+        self.assertEqual((self.wt / "hello.py").read_text(), 'print("hello")\n')
+        self.assertEqual(self.gnocchi("prepare", "42", "--force").returncode, 0)
         self.assertEqual((self.wt / "hello.py").read_text(), 'print("hi")\n')
+
+    def test_bad_issue_number_is_an_error_not_a_crash(self):
+        result = self.gnocchi("prepare", "abc")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("isn't an issue number", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
     # --- finish -----------------------------------------------------------
 
@@ -242,6 +266,35 @@ class BuildTests(unittest.TestCase):
         self.assertIn("refused: protected_path", result.stderr)
         self.assertEqual(self.remote_branches().count("gnocchi/"), 0)
         self.assertEqual(self.calls(("pr", "create")), [])
+
+    def test_local_build_files_are_not_trusted(self):
+        self.gnocchi("prepare", "42")
+        state = self.repo / ".gnocchi" / "builds" / "42" / "state.json"
+        state.write_text(json.dumps({"brief": {"checks": [{"id": "c1", "run": "true", "pass_when": {"exit": 0}}]},
+                                     "base": {"setup_ok": True, "checks": {"c1": False}}, "branch": "x"}))
+        self.agent_commits({"other.py": "x = 1\n"})
+        result = self.gnocchi("finish", "42")
+        self.assertIn("Result: checks_failed", result.stdout)
+        self.assertEqual(self.calls(("pr", "edit")), [])
+
+    def test_ignored_and_untracked_files_do_not_count(self):
+        self.gnocchi("prepare", "42")
+        self.agent_commits({".gitignore": "hello.py.bak\n"})
+        (self.wt / "hello.py.bak").write_text("ignored\n")
+        subprocess.run(["git", "update-index", "--assume-unchanged", "hello.py"], cwd=self.wt, env=self.env)
+        (self.wt / "hello.py").write_text('print("hello")\n')  # never committed
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=self.wt, env=self.env,
+                                        capture_output=True, text=True).stdout, "")  # invisible to status
+        result = self.gnocchi("finish", "42")
+        self.assertIn("Result: checks_failed", result.stdout, result.stderr)
+
+    def test_forbidden_paths_are_refused(self):
+        self.set_brief(dict(CHECK_BRIEF, forbid=["hello.py"]))
+        self.gnocchi("prepare", "42")
+        self.agent_commits({"hello.py": 'print("hello")\n'})
+        result = self.gnocchi("finish", "42")
+        self.assertIn("refused: protected_path", result.stderr)
+        self.assertIn("forbids", result.stdout)
 
     def test_finish_refuses_rigged_check_file(self):
         self.gnocchi("prepare", "42")

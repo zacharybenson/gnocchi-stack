@@ -70,6 +70,9 @@ def load(path):
     if not data.get("brief_id"):
         raise PostError(f"{path}: not stamped; run `gnocchi validate --stamp {path}` first")
     problems = brief.validate(data, block=block)
+    root = repo_root()
+    if root is not None:
+        problems += brief.repo_problems(data, root)
     if problems:
         raise PostError(f"{path}: invalid brief:\n" + "\n".join(f"  - {p}" for p in problems))
     if "```" in block:
@@ -78,16 +81,16 @@ def load(path):
 
 
 def repo_root():
-    """The checkout's top folder, so `post` finds .gnocchi.json from any subfolder."""
+    """The checkout's top folder (so `post` finds .gnocchi.json from any subfolder), or None outside git."""
     try:
         result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
     except FileNotFoundError:
-        return Path(".")
-    return Path(result.stdout.strip()) if result.returncode == 0 else Path(".")
+        return None
+    return Path(result.stdout.strip()) if result.returncode == 0 else None
 
 
 def read_setup(root=None):
-    path = Path(root or repo_root()) / CONFIG_FILE
+    path = Path(root or repo_root() or ".") / CONFIG_FILE
     if not path.exists():
         return None
     try:
@@ -97,6 +100,8 @@ def read_setup(root=None):
     setup = config.get("setup") if isinstance(config, dict) else None
     if setup is not None and not isinstance(setup, str):
         raise PostError(f"{CONFIG_FILE}: 'setup' must be a string")
+    if setup and brief.HIDDEN_CHARS.search(setup):
+        raise PostError(f"{CONFIG_FILE}: 'setup' contains hidden control characters")
     return setup or None
 
 
@@ -129,6 +134,8 @@ def preview(paths, briefs, setup, parent, repo=None):
                 lines.append(f"  out of scope: {item}")
             for item in data.get("may_change") or []:
                 lines.append(f"  MAY CHANGE protected file: {item}")
+            for item in data.get("forbid") or []:
+                lines.append(f"  must not touch: {item}")
             for check in data["checks"]:
                 kind, command, cond = _check_line(check)
                 lines.append(f"  check {check['id']} ({kind}, passes when {cond}):")
@@ -186,6 +193,9 @@ def comment_body(data, block, setup=None):
         if data.get("may_change"):
             out.append("")
             out.append("**May change:** " + ", ".join(f"`{p}`" for p in data["may_change"]))
+        if data.get("forbid"):
+            out.append("")
+            out.append("**Must not touch:** " + ", ".join(f"`{p}`" for p in data["forbid"]))
     if data.get("reason"):
         out.append("")
         out.append(f"**{'What was cut' if v == 'SHRINK' else 'Reason'}:** {data['reason']}")
@@ -212,9 +222,21 @@ def comment_body(data, block, setup=None):
 
 
 def _restamp(path, data):
+    """Re-stamp after adding the issue or depends_on, changing only the JSON block in the file."""
     text = brief.stamp(data)
-    Path(path).write_text(text + "\n", encoding="utf-8")
+    original = Path(path).read_text(encoding="utf-8")
+    Path(path).write_text(brief.replace_block(original, text), encoding="utf-8")
     return json.loads(text), text
+
+
+def already_posted(number, brief_id, repo):
+    """True when this exact brief is already on the issue (a re-run after a partial failure)."""
+    try:
+        comments = ghcli.gh_lines(["api", f"repos/{{owner}}/{{repo}}/issues/{number}/comments", "--paginate",
+                                   "--jq", ".[] | {body: .body}"], repo)
+    except (ghcli.GhError, ValueError):
+        return False
+    return any(MARKER in (c.get("body") or "") and brief_id in (c.get("body") or "") for c in comments)
 
 
 def create_issue(data, repo, note):
@@ -274,6 +296,11 @@ def post(paths, repo=None, parent=None, setup=None, out=print):
             changed = True
         if changed:
             data, block = _restamp(path, data)  # saved now, so a re-run reuses the issue
+        elif already_posted(data["issue"], data["brief_id"], repo):
+            out(f"already posted on #{data['issue']}; left as is")
+            posted.append(data["issue"])
+            previous = data["issue"] if n > 1 else None
+            continue
         set_verdict_label(data["issue"], data["verdict"], repo)
         gh(["issue", "comment", str(data["issue"]), "--body-file", "-"], repo,
            stdin=comment_body(data, block, setup))

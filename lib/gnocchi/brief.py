@@ -13,6 +13,9 @@ SCHEMA_PATH = Path(__file__).resolve().parents[2] / "brief.schema.json"
 BRIEF_ID_RE = re.compile(r'("brief_id"\s*:\s*)"[^"]*"')
 FENCE_RE = re.compile(r"```json[ \t]*\n(.*?)\n```", re.DOTALL)
 PASS_WHEN_KEYS = ("exit", "stdout_contains", "stdout_matches")
+HIDDEN_CHARS = re.compile("[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2066-\u2069]")
+SCRIPT_ALIAS = re.compile(r"^\s*(npm|pnpm|yarn|bun)\s+(run\s+)?\S+|^\s*(make|just|task|rake|tox|nox)\b")
+PATHLIKE = re.compile(r"^[\w./-]*(/|\.(py|sh|js|mjs|cjs|ts|rb|go|rs|php|pl|bats))$")
 BUILDABLE = ("BUILD", "SHRINK")
 
 
@@ -27,13 +30,15 @@ def load_schema(path=SCHEMA_PATH):
 
 def extract_block(text):
     """Return the brief's JSON text: the first ```json block if present, else the whole text."""
+    text = text.replace("\r\n", "\n")
     match = FENCE_RE.search(text)
     block = match.group(1) if match else text
-    return block.replace("\r\n", "\n").strip()
+    return block.strip()
 
 
 def replace_block(text, new_block):
     """Put new_block where the brief's JSON was: inside the first ```json fence, or the whole text."""
+    text = text.replace("\r\n", "\n")
     match = FENCE_RE.search(text)
     if not match:
         return new_block + "\n"
@@ -124,13 +129,14 @@ def _check_rules(data, errors):
     elif verdict in ("NOT_YET", "NO"):
         if checks:
             errors.append(f"{verdict} briefs must not have checks")
-        if data.get("may_change"):
-            errors.append(f"{verdict} briefs must not have may_change")
+        for name in ("may_change", "forbid"):
+            if data.get(name):
+                errors.append(f"{verdict} briefs must not have {name}")
     if verdict in ("SHRINK", "NOT_YET", "NO") and not data.get("reason"):
         errors.append(f"{verdict} briefs need 'reason'")
     if verdict == "NOT_YET" and not data.get("revisit_when"):
         errors.append("NOT_YET briefs need 'revisit_when'")
-    for name in ("uses", "files_hint", "may_change"):
+    for name in ("uses", "files_hint", "may_change", "forbid"):
         for path in _list(data.get(name)):
             if isinstance(path, str) and _bad_path(path):
                 errors.append(f"path '{path}' in '{name}' must be relative to the repo root without '..'")
@@ -163,6 +169,12 @@ def _check_checks(data, schema, errors):
                     re.compile(pass_when["stdout_matches"])
                 except re.error as exc:
                     errors.append(f"{where}pass_when.stdout_matches is not a valid regex: {exc}")
+        for key in ("run", "script"):
+            if isinstance(check.get(key), str) and HIDDEN_CHARS.search(check[key]):
+                errors.append(f"{where}'{key}' contains hidden control characters")
+        if isinstance(check.get("run"), str) and SCRIPT_ALIAS.match(check["run"]):
+            errors.append(f"{where}'run' calls a project script alias ({check['run'].split()[0]} ...); "
+                          "call the test file directly, or use 'script'")
         for path in _list(check.get("uses")):
             if isinstance(path, str) and _bad_path(path):
                 errors.append(f"{where}path '{path}' in 'uses' must be relative without '..'")
@@ -172,6 +184,43 @@ def _check_checks(data, schema, errors):
         if check_id in seen:
             errors.append(f"{where}duplicate id '{check_id}'")
         seen.add(check_id)
+
+
+def run_files(command):
+    """The file paths a `run` command names (tokens that look like paths), in order."""
+    return [t for t in command.split() if not t.startswith("-") and PATHLIKE.match(t)]
+
+
+def repo_problems(data, root):
+    """Problems only the repository can reveal: the brief must point at things that exist.
+
+    - every check's `uses` file exists
+    - every `run` names at least one file, and each named file exists
+    - every `files_hint` points into a folder that exists (the file itself may be new)
+    """
+    root = Path(root)
+    errors = []
+    for i, check in enumerate(_list(data.get("checks"))):
+        if not isinstance(check, dict):
+            continue
+        where = f"check #{i + 1}: "
+        for path in _list(check.get("uses")):
+            if isinstance(path, str) and not (root / path).is_file():
+                errors.append(f"{where}uses '{path}', which doesn't exist in the repo")
+        run = check.get("run")
+        if isinstance(run, str):
+            named = run_files(run)
+            if not named:
+                errors.append(f"{where}'run' names no test file or script; name one, or use 'script'")
+            for path in named:
+                if not (root / path).exists():
+                    errors.append(f"{where}'run' names '{path}', which doesn't exist in the repo")
+    for hint in _list(data.get("files_hint")):
+        if isinstance(hint, str):
+            folder = Path(hint.split("*", 1)[0]).parent
+            if not (root / folder).is_dir():
+                errors.append(f"files_hint '{hint}' points into '{folder}/', which doesn't exist in the repo")
+    return errors
 
 
 def validate(data, schema=None, block=None):
