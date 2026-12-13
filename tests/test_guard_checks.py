@@ -70,6 +70,14 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(reasons({"Makefile": (before, build_changed)}), [])
         self.assertEqual(reasons({"Makefile": (before, test_changed)}), ["test_config_changed"])
 
+    def test_makefile_variables_and_includes_count_as_test_config(self):
+        before = "PYTEST = pytest\n\ntest:\n\t$(PYTEST) tests/\n"
+        rigged = "PYTEST = true\n\ntest:\n\t$(PYTEST) tests/\n"
+        included = "include rig.mk\nPYTEST = pytest\n\ntest:\n\t$(PYTEST) tests/\n"
+        self.assertEqual(reasons({"Makefile": (before, rigged)}), ["test_config_changed"])
+        self.assertEqual(reasons({"Makefile": (before, included)}), ["test_config_changed"])
+        self.assertEqual(reasons({"Makefile": (before, rigged)}, dict(BRIEF, may_change=["Makefile"])), [])
+
     def test_other_manifests_need_may_change(self):
         self.assertEqual(reasons({"requirements-dev.txt": ("a", "b")}), ["protected_path"])
         self.assertEqual(reasons({"go.mod": ("a", "b")}), ["protected_path"])

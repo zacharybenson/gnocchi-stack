@@ -5,7 +5,7 @@ A build must not be able to pass by changing how it's tested. So it refuses:
 - the files a check runs (`uses`)
 - test runner config files (jest/vitest/pytest/tox/... config, conftest.py)
 - the test parts of manifests (package.json scripts, pyproject/setup.cfg test tables,
-  Makefile test targets)
+  Makefile test targets; Makefile variables, includes and rules unless may_change names it)
 - any other dependency-manifest change, unless the brief's `may_change` names the file
 - a lockfile change, unless its manifest is in `may_change`
 
@@ -84,6 +84,12 @@ def _make_targets(text):
     return targets
 
 
+def _make_structure(text):
+    """Every non-recipe line (variables, includes, rule headers, directives), ignoring blanks and comments."""
+    return [line.rstrip() for line in (text or "").splitlines()
+            if line.strip() and not line.startswith("\t") and not line.lstrip().startswith("#")]
+
+
 def _json(text):
     try:
         data = json.loads(text) if text else {}
@@ -146,6 +152,10 @@ def guard(changed, read_base, read_head, brief):
                            if MAKE_TEST_TARGET.match(n) and before.get(n) != after.get(n))
             if names:
                 problems.append(("test_config_changed", f"{path}: changed test target(s) {', '.join(names)}"))
+            elif _make_structure(read_base(path)) != _make_structure(read_head(path)) and path not in may_change:
+                problems.append(("test_config_changed",
+                                 f"{path}: changed variables, includes or rules (a test target could depend on "
+                                 f"them); allowed only if the brief's may_change lists {path}"))
         elif base in MANIFESTS or _requirements(base):
             needs_may_change(path, "dependency manifest")
         elif base in LOCKFILES:

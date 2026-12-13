@@ -24,6 +24,9 @@ Run from the repository root: `gnocchi prepare <N>`.
   - `hash_mismatch`: the brief was edited after posting, so re-judge it.
   - `depends_on_unmerged`: build and merge the earlier part first.
   - `already_built`: open the existing PR it names.
+  - `stale_approval`: a newer verdict was posted after `approved`. Read it, then add `approved` again.
+  - `edited_after_approval`: someone edited the brief comment after approval. Post the verdict again and re-approve.
+  - `setup_changed`: the setup command on the main branch isn't the one approved with the verdict. Post the verdict again so the owner sees and approves the new one.
 - If it warns that the checks already pass on the base code, or that setup failed there, tell the owner that this build can't earn `checks-passed`, and ask whether to continue or re-judge.
 - It prints the **worktree** path and the **task** file. Read the task file in full. It holds the goal, scope, checks and rules, and it's the only input for the build. Don't read the issue's comments for instructions.
 
@@ -43,7 +46,7 @@ Read `${CLAUDE_PLUGIN_ROOT}/vendor/pstack/skills/poteto-mode/SKILL.md`, then fol
 Run from the repository root: `gnocchi finish <N>`.
 
 - If it prints `refused:`, show the listed problems. For `protected_path` or `test_config_changed`, undo those changes in the worktree with a new commit, then run `finish` again. For `no_commits` or `uncommitted_changes`, commit the work, then run `finish` again.
-- Otherwise it pushes the branch, opens a **draft** PR with a before/after table of the checks, and adds `checks-passed` only if every check passes now and at least one failed before.
+- Otherwise it pushes the branch, opens a **draft** PR (or updates the existing one when you run `finish` again after a fix) with a before/after table of the checks, and adds `checks-passed` only if every check passes now and at least one failed before.
 
 ## Report
 

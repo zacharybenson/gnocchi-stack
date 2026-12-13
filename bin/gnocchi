@@ -15,14 +15,18 @@ from gnocchi import build  # noqa: E402
 from gnocchi import post  # noqa: E402
 
 
+def _text(path):
+    return sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+
+
 def _read(path):
-    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
-    return brief.extract_block(text)
+    return brief.extract_block(_text(path))
 
 
 def cmd_validate(args):
     try:
-        block = _read(args.file)
+        text = _text(args.file)
+        block = brief.extract_block(text)
         data = brief.parse(block)
     except (OSError, brief.BriefError) as exc:
         print(f"invalid brief: {exc}", file=sys.stderr)
@@ -38,7 +42,7 @@ def cmd_validate(args):
         if args.file == "-":
             print(stamped)
         else:
-            Path(args.file).write_text(stamped + "\n", encoding="utf-8")
+            Path(args.file).write_text(brief.replace_block(text, stamped), encoding="utf-8")
             print(f"valid; stamped brief_id in {args.file}")
         return 0
     print("valid")

@@ -32,6 +32,14 @@ def extract_block(text):
     return block.replace("\r\n", "\n").strip()
 
 
+def replace_block(text, new_block):
+    """Put new_block where the brief's JSON was: inside the first ```json fence, or the whole text."""
+    match = FENCE_RE.search(text)
+    if not match:
+        return new_block + "\n"
+    return text[:match.start(1)] + new_block + text[match.end(1):]
+
+
 def parse(block):
     try:
         data = json.loads(block)
@@ -95,6 +103,11 @@ def _check_fields(data, spec, where, errors):
             errors.append(f"{where}unknown field '{name}'")
 
 
+def _list(value):
+    """The value if it's a list, else empty: a wrong type is reported by _check_fields, not crashed on."""
+    return value if isinstance(value, list) else []
+
+
 def _bad_path(path):
     return path.startswith("/") or ".." in Path(path).parts
 
@@ -118,16 +131,16 @@ def _check_rules(data, errors):
     if verdict == "NOT_YET" and not data.get("revisit_when"):
         errors.append("NOT_YET briefs need 'revisit_when'")
     for name in ("uses", "files_hint", "may_change"):
-        for path in data.get(name) or []:
+        for path in _list(data.get(name)):
             if isinstance(path, str) and _bad_path(path):
                 errors.append(f"path '{path}' in '{name}' must be relative to the repo root without '..'")
-    if len(data.get("related") or []) > 3:
+    if len(_list(data.get("related"))) > 3:
         errors.append("'related' has at most 3 entries")
 
 
 def _check_checks(data, schema, errors):
     seen = set()
-    for i, check in enumerate(data.get("checks") or []):
+    for i, check in enumerate(_list(data.get("checks"))):
         where = f"check #{i + 1}: "
         if not isinstance(check, dict):
             errors.append(f"{where}must be an object")
@@ -150,10 +163,12 @@ def _check_checks(data, schema, errors):
                     re.compile(pass_when["stdout_matches"])
                 except re.error as exc:
                     errors.append(f"{where}pass_when.stdout_matches is not a valid regex: {exc}")
-        for path in check.get("uses") or []:
+        for path in _list(check.get("uses")):
             if isinstance(path, str) and _bad_path(path):
                 errors.append(f"{where}path '{path}' in 'uses' must be relative without '..'")
         check_id = check.get("id")
+        if not isinstance(check_id, str):
+            continue
         if check_id in seen:
             errors.append(f"{where}duplicate id '{check_id}'")
         seen.add(check_id)

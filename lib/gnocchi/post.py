@@ -13,6 +13,8 @@ depends on part k-1, and `--parent N` links them all from issue N.
 """
 import hashlib
 import json
+import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -20,6 +22,9 @@ from . import brief
 from . import gh as ghcli
 
 MARKER = "<!-- gnocchi:brief -->"
+SETUP_RE = re.compile(r"<!-- gnocchi:setup (.*?) -->")
+MISSING = object()
+APPROVED = "approved"
 LABELS = {
     "BUILD": "awaiting-approval",
     "SHRINK": "awaiting-approval",
@@ -69,11 +74,20 @@ def load(path):
         raise PostError(f"{path}: invalid brief:\n" + "\n".join(f"  - {p}" for p in problems))
     if "```" in block:
         raise PostError(f"{path}: the brief contains ``` which would break the posted code block")
-    return data
+    return data, block
 
 
-def read_setup(root="."):
-    path = Path(root) / CONFIG_FILE
+def repo_root():
+    """The checkout's top folder, so `post` finds .gnocchi.json from any subfolder."""
+    try:
+        result = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    except FileNotFoundError:
+        return Path(".")
+    return Path(result.stdout.strip()) if result.returncode == 0 else Path(".")
+
+
+def read_setup(root=None):
+    path = Path(root or repo_root()) / CONFIG_FILE
     if not path.exists():
         return None
     try:
@@ -86,9 +100,9 @@ def read_setup(root="."):
     return setup or None
 
 
-def approval_code(briefs, setup):
-    """Ties an approval to exactly what was shown: every brief_id plus the setup line."""
-    material = "\n".join([b["brief_id"] for b in briefs] + [setup or ""])
+def approval_code(briefs, setup, repo=None, parent=None):
+    """Ties an approval to exactly what was shown: every brief_id, the setup line, the repo and the parent."""
+    material = "\n".join([b["brief_id"] for b in briefs] + [setup or "", repo or "", str(parent or "")])
     return hashlib.sha256(material.encode("utf-8")).hexdigest()[:8]
 
 
@@ -98,8 +112,8 @@ def _check_line(check):
     return kind, command, f"{key} {json.dumps(value, ensure_ascii=False)}"
 
 
-def preview(paths, briefs, setup, parent):
-    lines = []
+def preview(paths, briefs, setup, parent, repo=None):
+    lines = [f"Repository: {repo or 'the current folder’s GitHub repo'}", ""]
     n = len(briefs)
     for k, (path, data) in enumerate(zip(paths, briefs), start=1):
         head = f"[{k}/{n}] " if n > 1 else ""
@@ -134,7 +148,25 @@ def preview(paths, briefs, setup, parent):
 
 # --- posting --------------------------------------------------------------
 
-def comment_body(data, block):
+def setup_marker(setup):
+    """A hidden line recording the setup command the owner approved (JSON, with '>' escaped)."""
+    value = json.dumps(setup).replace(">", "\\u003e")
+    return f"<!-- gnocchi:setup {value} -->"
+
+
+def read_setup_marker(body):
+    """The approved setup from a posted comment: a string, None (approved: no setup), or MISSING."""
+    match = SETUP_RE.search(body or "")
+    if not match:
+        return MISSING
+    try:
+        value = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return MISSING
+    return value if value is None or isinstance(value, str) else MISSING
+
+
+def comment_body(data, block, setup=None):
     v = data["verdict"]
     out = [MARKER, f"**gnocchi verdict: {v}**: {data['title']}", ""]
     if v in brief.BUILDABLE:
@@ -170,7 +202,10 @@ def comment_body(data, block):
             out.append(f"- #{rel.get('issue')} ({rel.get('verdict')}): {rel.get('reason')}")
     out += ["", "```json", block, "```", ""]
     if v in brief.BUILDABLE:
+        out.append(f"**Setup** (runs before the checks): `{setup or '(none)'}`")
+        out.append("")
         out.append(f"<sub>Posted with gnocchi-stack. Add `approved`, then run `/gnocchi-stack:build #{data['issue']}`.</sub>")
+        out.append(setup_marker(setup))
     else:
         out.append("<sub>Posted with gnocchi-stack.</sub>")
     return "\n".join(out)
@@ -198,10 +233,11 @@ def ensure_labels(repo, wanted):
 
 
 def set_verdict_label(number, verdict, repo):
-    """Leave exactly one verdict label on the issue."""
+    """Leave exactly one verdict label on the issue. A new verdict also takes away 'approved':
+    the owner approves each brief, not the issue."""
     _, current = issue_labels(number, repo)
     want = LABELS[verdict]
-    stale = [l for l in set(LABELS.values()) if l in current and l != want]
+    stale = [l for l in set(LABELS.values()) | {APPROVED} if l in current and l != want]
     args = ["issue", "edit", str(number)]
     if want not in current:
         args += ["--add-label", want]
@@ -211,16 +247,11 @@ def set_verdict_label(number, verdict, repo):
         gh(args, repo)
 
 
-def check_shape(briefs, parent):
-    if len(briefs) > 1 and any("issue" in b for b in briefs):
-        raise PostError("part files must not have 'issue'; each part gets its own new issue")
-    if parent and any("issue" in b for b in briefs):
-        raise PostError("--parent is for part files without an issue")
-
-
-def post(paths, repo=None, parent=None, out=print):
-    briefs = [load(p) for p in paths]
-    check_shape(briefs, parent)
+def post(paths, repo=None, parent=None, setup=None, out=print):
+    """Post each brief. A part whose file already has an issue (written back by an earlier,
+    interrupted run) reuses it, so a failed post can simply be run again."""
+    loaded = [load(p) for p in paths]
+    briefs = [data for data, _ in loaded]
     for b in briefs:
         if "issue" in b:
             issue_labels(b["issue"], repo)  # fails early if the issue doesn't exist
@@ -229,7 +260,7 @@ def post(paths, repo=None, parent=None, out=print):
     posted = []
     previous = None
     n = len(briefs)
-    for k, (path, data) in enumerate(zip(paths, briefs), start=1):
+    for k, (path, (data, block)) in enumerate(zip(paths, loaded), start=1):
         changed = False
         if "issue" not in data:
             if n > 1:
@@ -243,10 +274,9 @@ def post(paths, repo=None, parent=None, out=print):
             changed = True
         if changed:
             data, block = _restamp(path, data)  # saved now, so a re-run reuses the issue
-        else:
-            block = brief.render(data)
         set_verdict_label(data["issue"], data["verdict"], repo)
-        gh(["issue", "comment", str(data["issue"]), "--body-file", "-"], repo, stdin=comment_body(data, block))
+        gh(["issue", "comment", str(data["issue"]), "--body-file", "-"], repo,
+           stdin=comment_body(data, block, setup))
         out(f"posted {data['verdict']} on #{data['issue']} (label '{LABELS[data['verdict']]}')")
         posted.append(data["issue"])
         previous = data["issue"] if n > 1 else None
@@ -262,11 +292,10 @@ def post(paths, repo=None, parent=None, out=print):
 def run(args):
     """Entry point for `gnocchi post`. Returns an exit code."""
     try:
-        briefs = [load(p) for p in args.files]
-        check_shape(briefs, args.parent)
+        briefs = [load(p)[0] for p in args.files]
         setup = read_setup()
-        code = approval_code(briefs, setup)
-        print(preview(args.files, briefs, setup, args.parent))
+        code = approval_code(briefs, setup, args.repo, args.parent)
+        print(preview(args.files, briefs, setup, args.parent, args.repo))
         if args.approve is not None:
             if args.approve != code:
                 print(f"\napproval code doesn't match (expected {code}); something changed since the preview. "
@@ -281,10 +310,11 @@ def run(args):
             else:
                 print(f"\nNothing posted yet. To post, the owner types 'approve', then run:\n"
                       f"  gnocchi post {' '.join(args.files)}"
+                      f"{f' --repo {args.repo}' if args.repo else ''}"
                       f"{f' --parent {args.parent}' if args.parent else ''} --approve {code}")
                 return 2
         print()
-        post(args.files, repo=args.repo, parent=args.parent)
+        post(args.files, repo=args.repo, parent=args.parent, setup=setup)
         return 0
     except PostError as exc:
         print(f"not posted: {exc}", file=sys.stderr)

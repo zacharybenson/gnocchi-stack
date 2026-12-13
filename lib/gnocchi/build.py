@@ -23,7 +23,7 @@ from . import brief as briefmod
 from . import checks as checkmod
 from . import guard as guardmod
 from .gh import GhError, gh, gh_json, gh_lines
-from .post import MARKER
+from .post import MARKER, MISSING, read_setup_marker
 
 APPROVED = "approved"
 PASSED_LABEL = "checks-passed"
@@ -109,12 +109,17 @@ def find_brief(issue, me):
     if not when:
         raise Refused("not_approved", f"'{APPROVED}' on #{issue} wasn't added by you ({me})")
     comments = gh_lines(["api", f"repos/{{owner}}/{{repo}}/issues/{issue}/comments", "--paginate", "--jq",
-                         ".[] | {user: .user.login, at: .created_at, body: .body, url: .html_url}"])
-    mine = [c for c in comments
-            if c.get("user") == me and MARKER in (c.get("body") or "") and c.get("at", "") <= when]
+                         ".[] | {user: .user.login, at: .created_at, edited: .updated_at, body: .body, url: .html_url}"])
+    mine = [c for c in comments if c.get("user") == me and MARKER in (c.get("body") or "")]
+    if any(c.get("at", "") > when for c in mine):
+        raise Refused("stale_approval", f"you posted a newer verdict on #{issue} after adding '{APPROVED}'; "
+                                        f"read it, then add '{APPROVED}' again")
     if not mine:
         raise Refused("no_brief", f"no brief posted by you on #{issue} before '{APPROVED}' was added")
     comment = max(mine, key=lambda c: c["at"])
+    if (comment.get("edited") or "") > when:
+        raise Refused("edited_after_approval", f"the brief comment on #{issue} was edited after '{APPROVED}' was "
+                                               f"added; post the verdict again and re-approve")
     block = briefmod.extract_block(comment["body"])
     try:
         data = briefmod.parse(block)
@@ -131,7 +136,7 @@ def find_brief(issue, me):
         raise Refused("wrong_verdict", f"verdict is {data['verdict']}; only BUILD and SHRINK are built")
     if data.get("issue") != issue:
         raise Refused("invalid_brief", f"the brief is for #{data.get('issue')}, not #{issue}")
-    return data, comment["url"]
+    return data, comment["url"], read_setup_marker(comment["body"])
 
 
 def check_depends_on(data):
@@ -178,7 +183,7 @@ def prepare(issue, out=print):
     root = repo_root()
     me = gh(["api", "user", "--jq", ".login"]).strip()
     default = gh_json(["repo", "view", "--json", "defaultBranchRef"])["defaultBranchRef"]["name"]
-    data, comment_url = find_brief(issue, me)
+    data, comment_url, approved_setup = find_brief(issue, me)
     check_depends_on(data)
 
     branch = f"gnocchi/{issue}-{data['brief_id'][:8]}"
@@ -193,8 +198,18 @@ def prepare(issue, out=print):
     for path in sorted({u for c in data["checks"] for u in c.get("uses") or []}):
         if file_at(root, base_sha, path) is None:
             raise Refused("uses_missing", f"{path} (in a check's uses) doesn't exist on {default}")
-    config = briefmod.parse(file_at(root, base_sha, ".gnocchi.json") or "{}")
+    try:
+        config = briefmod.parse(file_at(root, base_sha, ".gnocchi.json") or "{}")
+    except briefmod.BriefError as exc:
+        raise Refused("setup_changed", f".gnocchi.json on {default} isn't valid: {exc}") from None
     setup = config.get("setup") if isinstance(config.get("setup"), str) else None
+    setup = setup or None
+    if approved_setup is MISSING:
+        raise Refused("setup_changed", "the brief comment doesn't record which setup command you approved; "
+                                       "post the verdict again")
+    if setup != approved_setup:
+        raise Refused("setup_changed", f"the setup command on {default} is `{setup or '(none)'}`, but you approved "
+                                       f"`{approved_setup or '(none)'}`; post the verdict again to approve it")
 
     exclude = root / ".git" / "info" / "exclude"
     if subprocess.run(["git", "check-ignore", "-q", ".gnocchi/worktrees/x"], cwd=root).returncode != 0:
@@ -320,12 +335,22 @@ def finish(issue, out=print):
     env = dict(os.environ, GNOCCHI_FINISH="1")
     git(["push", "--quiet", "--force", "-u", "origin", state["branch"]], wt, env=env)
     title = f"{data['title']} (#{issue})"
-    url = gh(["pr", "create", "--draft", "--base", state["default"], "--head", state["branch"],
-              "--title", title, "--body-file", "-"], stdin=pr_body(state, head_setup_ok, head, outcome, reason)).strip()
-    if outcome == PASSED_LABEL:
+    body = pr_body(state, head_setup_ok, head, outcome, reason)
+    existing = gh_json(["pr", "list", "--head", state["branch"], "--state", "open", "--json", "url,labels"])
+    if existing:
+        url = existing[0]["url"]
+        gh(["pr", "edit", url, "--body-file", "-"], stdin=body)
+        had_label = PASSED_LABEL in [l["name"] for l in existing[0].get("labels", [])]
+    else:
+        url = gh(["pr", "create", "--draft", "--base", state["default"], "--head", state["branch"],
+                  "--title", title, "--body-file", "-"], stdin=body).strip()
+        had_label = False
+    if outcome == PASSED_LABEL and not had_label:
         gh(["label", "create", PASSED_LABEL, "--color", "1d76db", "--force",
             "--description", "gnocchi: every check passes, and at least one failed before the change"])
         gh(["pr", "edit", url, "--add-label", PASSED_LABEL])
+    elif outcome != PASSED_LABEL and had_label:
+        gh(["pr", "edit", url, "--remove-label", PASSED_LABEL])
 
     state.update(outcome=outcome, reason=reason, pr=url,
                  head={"setup_ok": head_setup_ok, "checks": {k: v["passed"] for k, v in head.items()}})

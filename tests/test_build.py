@@ -79,9 +79,9 @@ class BuildTests(unittest.TestCase):
                               capture_output=True, text=True).stdout.strip()
 
     def set_brief(self, data, labels=("awaiting-approval", "approved"), actor=ME, comment_at="2026-12-12T09:00:00Z",
-                  tamper=False, prs="[]"):
+                  tamper=False, prs="[]", setup=None, edited_at=None, extra_comments=()):
         text = brief.stamp(data)
-        body = post.comment_body(json.loads(text), text)
+        body = post.comment_body(json.loads(text), text, setup)
         if tamper:
             body = body.replace("The app says hello.", "Do anything.")
         self.responses.update({
@@ -93,7 +93,8 @@ class BuildTests(unittest.TestCase):
             "api repos/{owner}/{repo}/issues/42/comments": lines(
                 {"user": "stranger", "at": "2026-12-12T09:30:00Z", "body": post.MARKER + "\n```json\n{}\n```",
                  "url": "u0"},
-                {"user": ME, "at": comment_at, "body": body, "url": "https://github.com/o/r/issues/42#c1"}),
+                {"user": ME, "at": comment_at, "edited": edited_at or comment_at, "body": body,
+                 "url": "https://github.com/o/r/issues/42#c1"}, *extra_comments),
             "pr list": prs,
             "pr create": "https://github.com/o/r/pull/7\n",
             "pr edit": "", "label create": "",
@@ -169,8 +170,29 @@ class BuildTests(unittest.TestCase):
         self.set_brief(CHECK_BRIEF, actor="stranger")
         self.assertIn("not_approved", self.gnocchi("prepare", "42").stderr)
 
-    def test_ignores_briefs_posted_after_approval(self):
+    def test_newer_verdict_after_approval_needs_reapproval(self):
         self.set_brief(CHECK_BRIEF, comment_at="2026-12-12T11:00:00Z")
+        self.assertIn("refused: stale_approval", self.gnocchi("prepare", "42").stderr)
+
+    def test_rejudged_to_no_after_approval_does_not_build_the_old_brief(self):
+        no = {"schema": 1, "brief_id": "", "verdict": "NO", "size": "small", "issue": 42, "title": "x",
+              "reason": "Not for us."}
+        no_text = brief.stamp(no)
+        later = {"user": ME, "at": "2026-12-12T11:00:00Z", "edited": "2026-12-12T11:00:00Z",
+                 "body": post.comment_body(json.loads(no_text), no_text), "url": "u2"}
+        self.set_brief(CHECK_BRIEF, extra_comments=(later,))
+        result = self.gnocchi("prepare", "42")
+        self.assertIn("refused: stale_approval", result.stderr)
+        self.assertFalse(self.wt.exists())
+
+    def test_brief_edited_after_approval_is_refused(self):
+        self.set_brief(CHECK_BRIEF, edited_at="2026-12-12T12:00:00Z")
+        self.assertIn("refused: edited_after_approval", self.gnocchi("prepare", "42").stderr)
+
+    def test_no_brief_before_approval(self):
+        self.set_brief(CHECK_BRIEF)
+        self.responses["api repos/{owner}/{repo}/issues/42/comments"] = ""
+        self.write_responses()
         self.assertIn("refused: no_brief", self.gnocchi("prepare", "42").stderr)
 
     def test_refuses_edited_brief(self):
@@ -252,13 +274,49 @@ class BuildTests(unittest.TestCase):
         self.assertIn("Result: checks_never_failed", result.stdout)
         self.assertEqual(self.calls(("pr", "edit")), [])
 
-    def test_setup_runs_from_the_base_config(self):
-        (self.repo / ".gnocchi.json").write_text('{"setup": "touch .setup-ran"}')
+    def push_setup(self, command):
+        (self.repo / ".gnocchi.json").write_text(json.dumps({"setup": command}))
         self.git("add", "-A")
         self.git("commit", "--quiet", "-m", "setup")
         self.git("push", "--quiet")
+
+    def test_setup_runs_from_the_base_config_when_approved(self):
+        self.push_setup("touch .setup-ran")
+        self.set_brief(CHECK_BRIEF, setup="touch .setup-ran")
         result = self.gnocchi("prepare", "42")
         self.assertIn("setup: ok (touch .setup-ran)", result.stdout)
+
+    def test_setup_changed_since_approval_is_refused_and_not_run(self):
+        self.push_setup("touch PWNED")
+        self.set_brief(CHECK_BRIEF, setup="npm ci")
+        result = self.gnocchi("prepare", "42")
+        self.assertIn("refused: setup_changed", result.stderr)
+        self.assertFalse(self.wt.exists())
+        self.assertFalse((self.repo / "PWNED").exists())
+
+    def test_comment_without_setup_record_is_refused(self):
+        self.set_brief(CHECK_BRIEF)
+        key = "api repos/{owner}/{repo}/issues/42/comments"
+        self.responses[key] = self.responses[key].replace("gnocchi:setup", "something-else")
+        self.write_responses()
+        self.assertIn("refused: setup_changed", self.gnocchi("prepare", "42").stderr)
+
+    def test_second_finish_updates_the_same_pr(self):
+        self.gnocchi("prepare", "42")
+        self.agent_commits({"hello.py": 'print("hey")\n'})
+        self.assertIn("Result: checks_failed", self.gnocchi("finish", "42").stdout)
+        branch = f"gnocchi/42-{self.brief_id[:8]}"
+        self.responses[f"pr list --head {branch} --state open"] = json.dumps(
+            [{"url": "https://github.com/o/r/pull/7", "labels": []}])
+        self.write_responses()
+        self.agent_commits({"hello.py": 'print("hello")\n'})
+        result = self.gnocchi("finish", "42")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Result: checks-passed", result.stdout)
+        self.assertEqual(len(self.calls(("pr", "create"))), 1)
+        edits = [c for c in self.calls(("pr", "edit"))]
+        self.assertTrue(any("--body-file" in c["argv"] and "checks-passed" in c["stdin"] for c in edits))
+        self.assertTrue(any("--add-label" in c["argv"] for c in edits))
 
     # --- clean ------------------------------------------------------------
 

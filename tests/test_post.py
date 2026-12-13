@@ -188,11 +188,62 @@ class PostTests(unittest.TestCase):
         self.assertIn("#101", self.comments()[-1]["stdin"])
         self.assertIn("#102", self.comments()[-1]["stdin"])
 
-    def test_parts_must_not_carry_an_issue(self):
-        result = self.cli(self.write("a.json", GOOD_BUILD), self.write("b.json", GOOD_BUILD))
-        self.assertEqual(result.returncode, 1)
-        self.assertIn("part files must not have 'issue'", result.stderr)
+    def test_interrupted_part_post_can_be_rerun(self):
+        base = {k: v for k, v in GOOD_BUILD.items() if k != "issue"}
+        p1 = self.write("big-part1.json", dict(base, title="Part one", issue=101))  # written back by a failed run
+        p2 = self.write("big-part2.json", dict(base, title="Part two"))
+        result = self.approve(p1, p2, "--parent", "42")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.calls_of("issue", "create")), 1)
+        self.assertEqual(json.loads(Path(p2).read_text())["depends_on"], [101])
+
+    def calls_of(self, *prefix):
+        return [c for c in self.calls() if tuple(c["argv"][:len(prefix)]) == prefix]
+
+    def test_new_verdict_removes_approved(self):
+        self.env["FAKE_GH_LABELS"] = "awaiting-approval,approved"
+        data = dict(GOOD_NOT_YET, verdict="NO", issue=42)
+        del data["revisit_when"]
+        self.assertEqual(self.approve(self.write("42.json", data)).returncode, 0)
+        (edit,) = self.calls_of("issue", "edit")
+        self.assertIn("approved", edit["argv"][edit["argv"].index("--remove-label") + 1].split(","))
+
+    def test_repo_is_shown_kept_in_the_command_and_bound_to_the_code(self):
+        path = self.write("42.json", GOOD_BUILD)
+        first = self.cli(path, "--repo", "me/other")
+        self.assertIn("Repository: me/other", first.stdout)
+        self.assertIn("--repo me/other --approve", first.stdout)
+        code = re.search(r"--approve (\w+)", first.stdout).group(1)
+        self.assertEqual(self.cli(path, "--approve", code).returncode, 1)  # dropped --repo: refused
+        self.assertEqual(self.cli(path, "--repo", "me/other", "--parent", "9", "--approve", code).returncode, 1)
         self.assertEqual(self.calls(), [])
+
+    def test_posts_the_exact_validated_text(self):
+        draft = dict(GOOD_BUILD)
+        text = json.dumps(draft, separators=(",", ":"))  # hand-formatted, not gnocchi's layout
+        stamped = text.replace('"brief_id":""', f'"brief_id":"{brief.compute_id(text)}"')
+        path = self.dir / "42.json"
+        path.write_text(stamped)
+        self.assertEqual(self.approve(str(path)).returncode, 0)
+        posted = brief.extract_block(self.comments()[0]["stdin"])
+        self.assertEqual(posted, stamped)
+        self.assertEqual(brief.validate(json.loads(posted), block=posted), [])
+
+    def test_comment_records_the_approved_setup(self):
+        (self.dir / ".gnocchi.json").write_text('{"setup": "npm ci"}')
+        self.approve(self.write("42.json", GOOD_BUILD))
+        from gnocchi import post as postmod
+        self.assertEqual(postmod.read_setup_marker(self.comments()[0]["stdin"]), "npm ci")
+
+    def test_setup_is_found_from_a_subfolder(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.dir, check=True)
+        (self.dir / ".gnocchi.json").write_text('{"setup": "npm ci"}')
+        sub = self.dir / "src"
+        sub.mkdir()
+        path = self.write("42.json", GOOD_BUILD)
+        result = subprocess.run([sys.executable, str(ROOT / "bin" / "gnocchi"), "post", path],
+                                input="", capture_output=True, text=True, cwd=sub, env=self.env)
+        self.assertIn("setup (.gnocchi.json): npm ci", result.stdout)
 
 
 if __name__ == "__main__":

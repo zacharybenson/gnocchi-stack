@@ -169,6 +169,17 @@ class FingerprintTests(unittest.TestCase):
             brief.parse("verdict: BUILD")
 
 
+class WrongTypeTests(unittest.TestCase):
+    def test_wrong_types_are_reported_not_crashed_on(self):
+        cases = [dict(GOOD_BUILD, related=5), dict(GOOD_BUILD, may_change="package.json"),
+                 dict(GOOD_BUILD, files_hint={"a": 1}), dict(GOOD_BUILD, checks="c1"),
+                 dict(GOOD_BUILD, checks=[dict(GOOD_BUILD["checks"][0], id=["a"])]),
+                 dict(GOOD_BUILD, checks=[dict(GOOD_BUILD["checks"][0], uses="tests/x.py")])]
+        for data in cases:
+            found = problems(data)
+            self.assertTrue(found, data)
+
+
 class SchemaFileTests(unittest.TestCase):
     def test_schema_lists_every_field_the_code_relies_on(self):
         schema = brief.load_schema()
@@ -193,6 +204,16 @@ class CliTests(unittest.TestCase):
             self.assertEqual(self.run_cli("validate", str(path)).returncode, 0)
             hashed = self.run_cli("hash", str(path)).stdout.strip()
             self.assertEqual(hashed, stamped["brief_id"])
+
+    def test_stamping_a_markdown_file_keeps_the_prose(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "notes.md"
+            path.write_text("# My notes\n\nKeep this.\n\n```json\n" + json.dumps(GOOD_BUILD) + "\n```\n\nAnd this.\n")
+            self.assertEqual(self.run_cli("validate", str(path), "--stamp").returncode, 0)
+            text = path.read_text()
+            self.assertIn("Keep this.", text)
+            self.assertIn("And this.", text)
+            self.assertEqual(self.run_cli("validate", str(path)).returncode, 0)
 
     def test_invalid_brief_exits_nonzero_with_reasons(self):
         bad = json.dumps(dict(GOOD_NOT_YET, revisit_when=""))

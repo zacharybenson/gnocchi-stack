@@ -26,5 +26,8 @@ You are only the messenger here. The plain `gnocchi post` script does all the po
 
 ## Notes
 - For a typed idea, the script creates the issue first and writes its number back into the verdict file (re-stamping it), so a re-run won't create a second issue.
-- Each issue ends up with exactly one of `awaiting-approval`, `not-yet` or `declined`. The script creates these labels if the repo doesn't have them.
+- Each issue ends up with exactly one of `awaiting-approval`, `not-yet` or `declined`. The script creates these labels if the repo doesn't have them. Posting a new verdict also removes `approved`, so the owner approves each brief, not the issue.
+- The comment records the setup command shown in the preview. If the setup command on the main branch changes before the build, the build refuses until the verdict is posted again.
+- If posting fails partway, run the same preview again: part files that already got an issue reuse it.
+- If the preview's command includes `--repo` or `--parent`, keep them exactly; the approval code covers them.
 - Posting uses the owner's own `gh` login. If `gh` isn't logged in, tell them to run `! gh auth login`.
