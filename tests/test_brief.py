@@ -1,0 +1,205 @@
+import copy
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from gnocchi import brief  # noqa: E402
+
+GOOD_BUILD = {
+    "schema": 1,
+    "brief_id": "",
+    "verdict": "BUILD",
+    "size": "small",
+    "issue": 42,
+    "title": "Add CSV export",
+    "goal": "Users can download their entries as a CSV file.",
+    "out_of_scope": ["No changes to the JSON export"],
+    "checks": [
+        {
+            "id": "c1",
+            "script": "python3 tests/test_csv.py",
+            "pass_when": {"exit": 0},
+            "uses": ["tests/test_csv.py"],
+        }
+    ],
+}
+
+GOOD_NOT_YET = {
+    "schema": 1,
+    "brief_id": "",
+    "verdict": "NOT_YET",
+    "size": "small",
+    "title": "Add user accounts",
+    "reason": "TASTE.md: 'no accounts until people ask twice'.",
+    "revisit_when": "A second person asks for accounts.",
+}
+
+
+def problems(data):
+    return brief.validate(data)
+
+
+class FieldTests(unittest.TestCase):
+    def test_valid_build_and_not_yet_pass(self):
+        self.assertEqual(problems(GOOD_BUILD), [])
+        self.assertEqual(problems(GOOD_NOT_YET), [])
+
+    def test_missing_required_field_fails(self):
+        data = copy.deepcopy(GOOD_BUILD)
+        del data["verdict"]
+        self.assertIn("missing required field 'verdict'", problems(data))
+
+    def test_unknown_field_fails(self):
+        data = dict(GOOD_BUILD, priority="high")
+        self.assertIn("unknown field 'priority'", problems(data))
+
+    def test_enum_and_type_are_enforced(self):
+        self.assertIn("field 'verdict' must be one of ['BUILD', 'SHRINK', 'NOT_YET', 'NO']",
+                      problems(dict(GOOD_BUILD, verdict="MAYBE")))
+        self.assertIn("field 'schema' must be one of [1]", problems(dict(GOOD_BUILD, schema=2)))
+        self.assertIn("field 'issue' must be integer", problems(dict(GOOD_BUILD, issue="42")))
+        self.assertIn("field 'issue' must be integer", problems(dict(GOOD_BUILD, issue=True)))
+
+
+class ConditionalRuleTests(unittest.TestCase):
+    def test_build_needs_goal_scope_and_checks(self):
+        data = {k: v for k, v in GOOD_BUILD.items() if k not in ("goal", "checks")}
+        found = problems(data)
+        self.assertIn("BUILD briefs need 'goal'", found)
+        self.assertIn("BUILD briefs need 1 to 10 checks", found)
+
+    def test_more_than_ten_checks_fails(self):
+        data = copy.deepcopy(GOOD_BUILD)
+        data["checks"] = [dict(GOOD_BUILD["checks"][0], id=f"c{i}") for i in range(11)]
+        self.assertIn("BUILD briefs need 1 to 10 checks", problems(data))
+
+    def test_shrink_needs_reason(self):
+        data = dict(GOOD_BUILD, verdict="SHRINK")
+        self.assertIn("SHRINK briefs need 'reason'", problems(data))
+
+    def test_not_yet_needs_revisit_when(self):
+        data = {k: v for k, v in GOOD_NOT_YET.items() if k != "revisit_when"}
+        self.assertIn("NOT_YET briefs need 'revisit_when'", problems(data))
+
+    def test_no_must_not_have_checks_or_may_change(self):
+        data = dict(GOOD_NOT_YET, verdict="NO", checks=GOOD_BUILD["checks"], may_change=["package.json"])
+        found = problems(data)
+        self.assertIn("NO briefs must not have checks", found)
+        self.assertIn("NO briefs must not have may_change", found)
+
+    def test_paths_must_stay_inside_the_repo(self):
+        data = dict(GOOD_BUILD, may_change=["../secrets.json"])
+        self.assertTrue(any("'../secrets.json'" in p for p in problems(data)))
+        data = dict(GOOD_BUILD, files_hint=["/etc/passwd"])
+        self.assertTrue(any("'/etc/passwd'" in p for p in problems(data)))
+
+    def test_related_has_at_most_three(self):
+        rel = {"issue": 1, "verdict": "NO", "reason": "x"}
+        self.assertIn("'related' has at most 3 entries", problems(dict(GOOD_BUILD, related=[rel] * 4)))
+
+
+class CheckTests(unittest.TestCase):
+    def check(self, **changes):
+        data = copy.deepcopy(GOOD_BUILD)
+        data["checks"][0].update(changes)
+        return problems(data)
+
+    def test_exactly_one_of_run_or_script(self):
+        self.assertIn("check #1: needs exactly one of 'run' or 'script'", self.check(run="pytest"))
+        data = copy.deepcopy(GOOD_BUILD)
+        del data["checks"][0]["script"]
+        self.assertIn("check #1: needs exactly one of 'run' or 'script'", problems(data))
+
+    def test_pass_when_needs_exactly_one_known_key(self):
+        found = self.check(pass_when={"exit": 0, "stdout_contains": "ok"})
+        self.assertTrue(any("pass_when needs exactly one" in p for p in found))
+        found = self.check(pass_when={"stderr_contains": "ok"})
+        self.assertTrue(any("pass_when needs exactly one" in p for p in found))
+
+    def test_pass_when_value_types(self):
+        self.assertIn("check #1: pass_when.exit must be an integer", self.check(pass_when={"exit": "0"}))
+        self.assertIn("check #1: pass_when.stdout_contains must be a string",
+                      self.check(pass_when={"stdout_contains": 3}))
+
+    def test_bad_regex_is_reported(self):
+        found = self.check(pass_when={"stdout_matches": "("})
+        self.assertTrue(any("not a valid regex" in p for p in found))
+
+    def test_duplicate_check_ids(self):
+        data = copy.deepcopy(GOOD_BUILD)
+        data["checks"].append(copy.deepcopy(data["checks"][0]))
+        self.assertIn("check #2: duplicate id 'c1'", problems(data))
+
+
+class FingerprintTests(unittest.TestCase):
+    def test_stamp_then_validate_against_block_passes(self):
+        text = brief.stamp(GOOD_BUILD)
+        data = json.loads(text)
+        self.assertEqual(len(data["brief_id"]), 64)
+        self.assertEqual(brief.validate(data, block=text), [])
+
+    def test_crlf_and_lf_give_the_same_id(self):
+        text = brief.stamp(GOOD_BUILD)
+        self.assertEqual(brief.compute_id(text), brief.compute_id(text.replace("\n", "\r\n")))
+
+    def test_any_change_changes_the_id(self):
+        a = brief.compute_id(brief.render(GOOD_BUILD))
+        b = brief.compute_id(brief.render(dict(GOOD_BUILD, goal="Users can download a CSV.")))
+        self.assertNotEqual(a, b)
+
+    def test_edit_after_stamping_is_caught(self):
+        text = brief.stamp(GOOD_BUILD)
+        edited = text.replace("No changes to the JSON export", "Anything goes")
+        found = brief.validate(json.loads(edited), block=edited)
+        self.assertIn("brief_id doesn't match the brief's contents (edited after stamping?)", found)
+
+    def test_extracts_the_json_block_from_a_comment(self):
+        text = brief.stamp(GOOD_BUILD)
+        comment = f"**BUILD**: Add CSV export\n\n```json\n{text}\n```\n"
+        self.assertEqual(brief.extract_block(comment), text)
+
+    def test_not_json_raises(self):
+        with self.assertRaises(brief.BriefError):
+            brief.parse("verdict: BUILD")
+
+
+class SchemaFileTests(unittest.TestCase):
+    def test_schema_lists_every_field_the_code_relies_on(self):
+        schema = brief.load_schema()
+        for name in ("schema", "brief_id", "verdict", "size", "title", "goal", "checks", "may_change"):
+            self.assertIn(name, schema["fields"])
+        for name in ("id", "run", "script", "pass_when", "uses", "timeout_s"):
+            self.assertIn(name, schema["check_fields"])
+        self.assertTrue(schema["rules"])
+
+
+class CliTests(unittest.TestCase):
+    def run_cli(self, *args, stdin=None):
+        return subprocess.run([sys.executable, str(ROOT / "bin" / "gnocchi"), *args],
+                              input=stdin, capture_output=True, text=True)
+
+    def test_validate_stamp_and_hash_round_trip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "brief.json"
+            path.write_text(json.dumps(GOOD_BUILD), encoding="utf-8")
+            self.assertEqual(self.run_cli("validate", str(path), "--stamp").returncode, 0)
+            stamped = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(self.run_cli("validate", str(path)).returncode, 0)
+            hashed = self.run_cli("hash", str(path)).stdout.strip()
+            self.assertEqual(hashed, stamped["brief_id"])
+
+    def test_invalid_brief_exits_nonzero_with_reasons(self):
+        bad = json.dumps(dict(GOOD_NOT_YET, revisit_when=""))
+        result = self.run_cli("validate", "-", stdin=bad)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("NOT_YET briefs need 'revisit_when'", result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

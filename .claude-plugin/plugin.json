@@ -1,0 +1,13 @@
+{
+  "name": "gnocchi-stack",
+  "version": "0.0.1",
+  "description": "Judge every feature before you build it, then build the approved ones with PSTACK. Bundles unchanged copies of PSTACK and three gstack office-hours sections.",
+  "license": "MIT",
+  "skills": [
+    "./vendor/pstack/skills"
+  ],
+  "agents": [
+    "./vendor/pstack/agents/poteto-agent.md",
+    "./vendor/pstack/agents/comment-sicko.md"
+  ]
+}

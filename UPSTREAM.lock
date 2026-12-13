@@ -1,0 +1,4 @@
+# Each vendored folder is an unchanged copy of its upstream at the commit below.
+# To check for upstream changes by hand: git diff <pinned-commit> <new-commit> -- <upstream path>
+vendor/pstack  cursor/plugins  path=harness/pstack/claude-code  commit=04a5bf5f4f06732e9802b35828ba074a2c94676c  version=0.15.51
+vendor/gstack  garrytan/gstack  path=office-hours/sections/{phase-2b-builder-brainstorm,premises,alternatives}.md  commit=3380ebb369025af2a53c41ae6cedc3f9b2f4d086  version=1.111.0.0

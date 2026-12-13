@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""gnocchi: the plain-code half of gnocchi-stack (Python 3.9+ standard library only)."""
+import argparse
+import sys
+from pathlib import Path
+
+if sys.version_info < (3, 9):
+    sys.exit("gnocchi needs Python 3.9 or newer")
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+from gnocchi import VERSION  # noqa: E402
+from gnocchi import brief  # noqa: E402
+from gnocchi import post  # noqa: E402
+
+
+def _read(path):
+    text = sys.stdin.read() if path == "-" else Path(path).read_text(encoding="utf-8")
+    return brief.extract_block(text)
+
+
+def cmd_validate(args):
+    try:
+        block = _read(args.file)
+        data = brief.parse(block)
+    except (OSError, brief.BriefError) as exc:
+        print(f"invalid brief: {exc}", file=sys.stderr)
+        return 1
+    errors = brief.validate(data, block=None if args.stamp else block)
+    if errors:
+        print("invalid brief:", file=sys.stderr)
+        for problem in errors:
+            print(f"  - {problem}", file=sys.stderr)
+        return 1
+    if args.stamp:
+        stamped = brief.stamp(data)
+        if args.file == "-":
+            print(stamped)
+        else:
+            Path(args.file).write_text(stamped + "\n", encoding="utf-8")
+            print(f"valid; stamped brief_id in {args.file}")
+        return 0
+    print("valid")
+    return 0
+
+
+def cmd_hash(args):
+    try:
+        print(brief.compute_id(_read(args.file)))
+    except (OSError, brief.BriefError) as exc:
+        print(f"cannot hash: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="gnocchi", description=__doc__)
+    parser.add_argument("--version", action="version", version=f"gnocchi {VERSION}")
+    sub = parser.add_subparsers(dest="command")
+
+    p_validate = sub.add_parser("validate", help="check a brief against brief.schema.json")
+    p_validate.add_argument("file", help="brief file (.json, or markdown with a ```json block), or - for stdin")
+    p_validate.add_argument("--stamp", action="store_true", help="fill in brief_id after validating (rewrites the file)")
+    p_validate.set_defaults(func=cmd_validate)
+
+    p_hash = sub.add_parser("hash", help="print a brief's fingerprint")
+    p_hash.add_argument("file", help="brief file, or - for stdin")
+    p_hash.set_defaults(func=cmd_hash)
+
+    p_post = sub.add_parser("post", help="show a verdict, then post it on GitHub as you (needs typed approval)")
+    p_post.add_argument("files", nargs="+", help="verdict file(s); several files are parts of one idea, in build order")
+    p_post.add_argument("--approve", metavar="CODE", help="the approval code from the preview, after the owner types 'approve'")
+    p_post.add_argument("--parent", type=int, metavar="N", help="issue the part files were split from; it gets a comment linking them")
+    p_post.add_argument("--repo", metavar="OWNER/NAME", help="GitHub repo (default: the current directory's repo)")
+    p_post.set_defaults(func=lambda a: post.run(a))
+
+    args = parser.parse_args(argv)
+    if not args.command:
+        parser.print_help()
+        return 0
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

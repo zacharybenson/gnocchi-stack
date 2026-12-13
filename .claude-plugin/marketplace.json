@@ -1,0 +1,11 @@
+{
+  "name": "gnocchi-stack",
+  "owner": { "name": "gnocchi-stack maintainers" },
+  "plugins": [
+    {
+      "name": "gnocchi-stack",
+      "source": "./",
+      "description": "Judge every feature before you build it, then build the approved ones with PSTACK."
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "name": "gnocchi-stack",
+  "displayName": "gnocchi-stack",
+  "version": "0.0.1",
+  "description": "Judge every feature before you build it, then build the approved ones with PSTACK.",
+  "license": "MIT",
+  "skills": ["./skills/", "./vendor/pstack/skills/"],
+  "agents": "./vendor/pstack/agents/"
+}
