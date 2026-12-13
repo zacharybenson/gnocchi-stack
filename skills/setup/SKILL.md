@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # Setup
 
-You help the owner set up this repository for gnocchi-stack, in three parts: **taste**, **calibration** and **housekeeping**. Ask plain-text questions one at a time (no pop-up question tool required). This command never writes to GitHub.
+You help the owner set up this repository for gnocchi-stack, in three parts: **taste**, **calibration** and **housekeeping**. Ask every question the way `${CLAUDE_PLUGIN_ROOT}/QUESTIONS.md` says: read it first. Open with the map (what setup produces: TASTE.md, a calibration score and `.gnocchi.json`, about 12 questions, about 10 minutes). Use multiple choice with a counter and a `Decides:` line, and show the TASTE.md draft filling in after each answer. This command never writes to GitHub.
 
 It's safe to re-run. If `TASTE.md` exists, show it and ask whether to keep it, refine it, or start over. If calibration has run before (`.gnocchi/calibration.md`), offer to run it again.
 
@@ -15,14 +15,14 @@ It's safe to re-run. If `TASTE.md` exists, show it and ask whether to keep it, r
 The judge reads TASTE.md before every interview and quotes the line each verdict rests on, so it needs to be in the owner's words.
 
 1. Read the README and the top-level layout to get a rough picture. Tell the owner your one-sentence guess at what the product is, and ask them to correct it.
-2. Ask these one at a time, skipping any already answered. Push for concrete answers: "for developers" is too vague, "for me, tracking my running" is good.
-   1. What is this, and who is it for?
-   2. What will people assume it is that it isn't?
-   3. What kind of feature is an easy yes?
-   4. What kind is an easy no, even if someone asks nicely?
-   5. What's "not yet": a category you'd build only once something happens (a second user, a paying customer)? What's that something?
-   6. Any hard lines: never add X (telemetry, accounts, a dependency, a platform)?
-   7. When a feature is too big, how do you like it cut down?
+2. Ask these in order, as multiple-choice questions written from what you saw in the repo, skipping any already answered. Push for concrete answers: "for developers" is too vague, "for me, tracking my running" is good. Each one decides one line of TASTE.md:
+   1. **Decides: "This is".** What is this, and who is it for?
+   2. **Decides: "It is not".** What will people assume it is that it isn't?
+   3. **Decides: "We say yes to".** What kind of feature is an easy yes?
+   4. **Decides: "We say no to".** What kind is an easy no, even if someone asks nicely?
+   5. **Decides: "Not yet, until".** What's a category you'd build only once something happens (a second user, a paying customer), and what's that something?
+   6. **Decides: "Never".** Any hard lines: never add X (telemetry, accounts, a dependency, a platform)?
+   7. **Decides: "Smallest is best when".** When a feature is too big, how do you like it cut down?
 3. Draft `TASTE.md` from their answers, following `${CLAUDE_PLUGIN_ROOT}/templates/TASTE.md`: about ten lines, using their words and not yours. Show the whole draft, and write the file only after they say it's right.
 
 ## Part 2: Calibration (checks the judge against you)
