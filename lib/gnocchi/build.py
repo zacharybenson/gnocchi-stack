@@ -153,7 +153,9 @@ def is_merged(number):
     repo = gh_json(["repo", "view", "--json", "owner,name"])
     info = gh_json(["api", "graphql", "-F", f"owner={repo['owner']['login']}", "-F", f"repo={repo['name']}",
                     "-F", f"n={number}", "-f", f"query={MERGED_QUERY}", "--jq", ".data.repository.issue"])
-    nodes = ((info or {}).get("timelineItems") or {}).get("nodes") or []
+    if not isinstance(info, dict):
+        return False
+    nodes = (info.get("timelineItems") or {}).get("nodes") or []
     closer = (nodes[-1].get("closer") or {}) if nodes else {}
     return info.get("state") == "CLOSED" and closer.get("__typename") == "PullRequest" and closer.get("merged") is True
 
@@ -199,11 +201,14 @@ def task_text(ap, issue, wt, base_setup_ok, base):
     lines += ["", "**Done when these checks pass** (`finish` runs them itself, in a fresh copy of your commits):"]
     for check in data["checks"]:
         (key, value), = check["pass_when"].items()
-        today = "already passes" if base.get(check["id"], {}).get("passed") else "fails"
+        if not base_setup_ok:
+            today = "not run: setup failed"
+        else:
+            today = "already passes" if base.get(check["id"], {}).get("passed") else "fails"
         lines += [f"- `{check['id']}` ({today} today), passes when {key} {json.dumps(value)}:",
                   "  ```sh", *[f"  {l}" for l in (check.get("run") or check.get("script")).splitlines()], "  ```"]
-    uses = sorted({u for c in data["checks"] for u in c.get("uses") or []})
-    forbidden = [*guardmod.PROTECTED_PREFIXES, *guardmod.PROTECTED_FILES, *uses, *(data.get("forbid") or [])]
+    forbidden = [*guardmod.PROTECTED_PREFIXES, *guardmod.PROTECTED_FILES, *sorted(briefmod.check_files(data)),
+                 *(data.get("forbid") or [])]
     lines += ["", "**`finish` refuses changes to:** " + ", ".join(f"`{p}`" for p in forbidden)
               + ", test runner config, and the test parts of manifests and Makefiles.",
               "**Dependency manifests you may change:** "
@@ -216,7 +221,7 @@ def task_text(ap, issue, wt, base_setup_ok, base):
 def has_work(root, wt, default):
     if not wt.exists():
         return False
-    if git(["status", "--porcelain"], wt, check=False):
+    if git(["status", "--porcelain", "--untracked-files=no"], wt, check=False):
         return True
     base = git(["merge-base", f"origin/{default}", "HEAD"], wt, check=False)
     return bool(base) and git(["rev-list", "--count", f"{base}..HEAD"], wt, check=False) not in ("", "0")
@@ -304,7 +309,7 @@ def finish(issue, out=print):
     logs = build_dir(root, issue) / "logs"
     logs.mkdir(parents=True, exist_ok=True)
 
-    if wt.exists() and git(["status", "--porcelain"], wt, check=False):
+    if wt.exists() and git(["status", "--porcelain", "--untracked-files=no"], wt, check=False):
         raise Refused("uncommitted_changes", f"the worktree has uncommitted changes; commit or discard them ({wt})")
     head_sha = git(["rev-parse", "--verify", "--quiet", f"refs/heads/{ap.branch}"], root, check=False)
     if not head_sha:
@@ -315,7 +320,8 @@ def finish(issue, out=print):
     if git(["rev-list", "--count", f"{base_sha}..{head_sha}"], root) == "0":
         raise Refused("no_commits", "the build made no commits")
 
-    changed = [p for p in git(["diff", "--name-only", "--no-renames", base_sha, head_sha], root).splitlines() if p]
+    changed = [p for p in git(["-c", "core.quotePath=false", "diff", "-z", "--name-only", "--no-renames",
+                               base_sha, head_sha], root).split("\0") if p]
     problems = guardmod.guard(changed, lambda p: file_at(root, base_sha, p), lambda p: file_at(root, head_sha, p),
                               ap.data)
     if problems:
@@ -338,9 +344,13 @@ def finish(issue, out=print):
     else:
         outcome, reason = PASSED_LABEL, ""
 
+    prs = gh_json(["pr", "list", "--head", ap.branch, "--state", "all", "--json", "url,state,labels"])
+    merged = [p for p in prs if p.get("state") == "MERGED"]
+    if merged:
+        raise Refused("already_built", f"this brief's pull request is already merged: {merged[0]['url']}")
+    existing = [p for p in prs if p.get("state") == "OPEN"]
     git(["push", "--quiet", "--force", "origin", f"{head_sha}:refs/heads/{ap.branch}"], root)
     body = pr_body(issue, ap, base_ok, base, head_ok, head, outcome, reason)
-    existing = gh_json(["pr", "list", "--head", ap.branch, "--state", "open", "--json", "url,labels"])
     if existing:
         url = existing[0]["url"]
         gh(["pr", "edit", url, "--body-file", "-"], stdin=body)

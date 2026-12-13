@@ -2,7 +2,7 @@
 
 A build must not be able to pass by changing how it's tested. So it refuses:
 - protected paths (.github/, vendor/, skills/judge/, .gnocchi/, TASTE.md, .gnocchi.json)
-- the files a check runs (`uses`)
+- the files a check runs or reads: its `uses`, and any file its `run` or `script` names
 - test runner config files (jest/vitest/pytest/tox/... config, conftest.py)
 - the test parts of manifests: package.json scripts and test keys; in pyproject.toml and
   setup.cfg, any section that isn't a dependency table (a [tool.*] table can change how tests
@@ -18,15 +18,18 @@ import json
 import posixpath
 import re
 
+from .brief import check_files
+
 PROTECTED_PREFIXES = (".github/", "vendor/", "skills/judge/", ".gnocchi/")
 PROTECTED_FILES = ("TASTE.md", ".gnocchi.json")
 TEST_CONFIG_PATTERNS = (
     "jest.config.*", "jest.setup.*", "vitest.config.*", "vitest.workspace.*", "vitest.setup.*", "vite.config.*",
     "babel.config.*", ".babelrc*", ".swcrc", "setupTests.*", "pytest.ini", "tox.ini", "noxfile.py",
     ".mocharc*", "karma.conf.*", "playwright.config.*", "cypress.config.*", "conftest.py",
-    ".nycrc*", ".c8rc*", "phpunit.xml*", ".rspec", "spec_helper.rb", "rails_helper.rb",
+    ".nycrc*", ".c8rc*", "phpunit.xml*", ".rspec", "spec_helper.rb", "rails_helper.rb", ".pytest.ini",
 )
-PACKAGE_JSON_TEST_KEYS = ("scripts", "jest", "vitest", "mocha", "ava", "c8", "nyc")
+PACKAGE_JSON_TEST_KEYS = ("scripts", "jest", "vitest", "mocha", "ava", "c8", "nyc", "babel", "browserslist",
+                          "type", "imports", "exports", "main", "module")
 PYPROJECT_DEPENDENCY_TABLES = ("project", "build-system", "dependency-groups", "tool.poetry.dependencies",
                                "tool.poetry.dev-dependencies", "tool.poetry.group", "tool.uv.sources")
 SETUP_CFG_DEPENDENCY_SECTIONS = ("metadata", "options")
@@ -116,7 +119,7 @@ def _requirements(base):
 def guard(changed, read_base, read_head, brief):
     """`read_base(path)` / `read_head(path)` return the file's text, or None if it doesn't exist."""
     may_change = set(brief.get("may_change") or [])
-    uses = {u for check in brief.get("checks") or [] for u in check.get("uses") or []}
+    uses = check_files(brief)
     problems = []
 
     def needs_may_change(path, what):
@@ -131,7 +134,7 @@ def guard(changed, read_base, read_head, brief):
         if any(_matches_forbid(path, f) for f in forbid):
             problems.append(("protected_path", f"{path}: the brief forbids changing this"))
         elif path in uses:
-            problems.append(("test_config_changed", f"{path}: a check runs this file, so the build may not change it"))
+            problems.append(("test_config_changed", f"{path}: a check runs or reads this file, so the build may not change it"))
         elif path.startswith(PROTECTED_PREFIXES) or path in PROTECTED_FILES:
             problems.append(("protected_path", f"{path}: protected path"))
         elif any(fnmatch.fnmatch(base, pat) for pat in TEST_CONFIG_PATTERNS):

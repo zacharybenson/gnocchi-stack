@@ -24,8 +24,9 @@ WRITES = {
     "gist": "create edit delete",
     "ruleset": "create edit delete",
 }
-GH_SUBCOMMAND = re.compile(r"(?<![\w-])gh\s+([a-z-]+)\s+([a-z-]+)")
-GH_API = re.compile(r"(?<![\w-])gh\s+api\b(.*)")
+GLOBAL_FLAGS = r"(?:\s+(?:-R|--repo|--hostname)(?:\s+|=)\S+)*"
+GH_SUBCOMMAND = re.compile(r"(?<![\w-])gh" + GLOBAL_FLAGS + r"\s+([a-z-]+)\s+([a-z-]+)")
+GH_API = re.compile(r"(?<![\w-])gh" + GLOBAL_FLAGS + r"\s+api\b(.*)")
 WRITE_METHOD = re.compile(r"(-X|--method)[\s=]*['\"]?(POST|PATCH|PUT|DELETE)", re.I)
 FIELDS = re.compile(r"(^|\s)(-f|-F|--field|--raw-field|--input)(\s|=)")
 

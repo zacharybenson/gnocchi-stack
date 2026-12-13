@@ -191,6 +191,19 @@ def run_files(command):
     return [t for t in command.split() if not t.startswith("-") and PATHLIKE.match(t)]
 
 
+def check_files(data):
+    """Every file the checks depend on: each `uses` entry, plus files named in `run` or `script`."""
+    found = set()
+    for check in _list(data.get("checks")):
+        if not isinstance(check, dict):
+            continue
+        found.update(p for p in _list(check.get("uses")) if isinstance(p, str))
+        for key in ("run", "script"):
+            if isinstance(check.get(key), str):
+                found.update(run_files(check[key]))
+    return found
+
+
 def repo_problems(data, root):
     """Problems only the repository can reveal: the brief must point at things that exist.
 

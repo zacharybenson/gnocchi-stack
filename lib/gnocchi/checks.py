@@ -24,20 +24,24 @@ def clean_env(gh_config_dir):
 
 def run_shell(command, cwd, timeout):
     """Return (exit_code, stdout, stderr, timed_out). exit_code is None on timeout."""
-    with tempfile.TemporaryDirectory(prefix="gnocchi-gh-") as gh_config_dir:
-        proc = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=clean_env(gh_config_dir), text=True,
-                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                start_new_session=True)
-        try:
-            out, err = proc.communicate(timeout=timeout)
-            return proc.returncode, out, err, False
-        except subprocess.TimeoutExpired:
+    with tempfile.TemporaryDirectory(prefix="gnocchi-run-") as tmp:
+        gh_config_dir = os.path.join(tmp, "gh")
+        os.mkdir(gh_config_dir)
+        with open(os.path.join(tmp, "out"), "w+") as out, open(os.path.join(tmp, "err"), "w+") as err:
+            proc = subprocess.Popen(["bash", "-c", command], cwd=cwd, env=clean_env(gh_config_dir),
+                                    stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
             try:
-                os.killpg(proc.pid, signal.SIGKILL)
+                code, timed_out = proc.wait(timeout=timeout), False
+            except subprocess.TimeoutExpired:
+                code, timed_out = None, True
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # also ends anything it left running in the background
             except ProcessLookupError:
                 pass
-            out, err = proc.communicate()
-            return None, out, err, True
+            proc.wait()
+            out.seek(0)
+            err.seek(0)
+            return code, out.read(), err.read(), timed_out
 
 
 def passes(pass_when, code, stdout):

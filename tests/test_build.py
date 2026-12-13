@@ -118,10 +118,10 @@ class BuildTests(unittest.TestCase):
     def wt(self):
         return self.repo / ".gnocchi" / "worktrees" / "42"
 
-    def agent_commits(self, files):
+    def agent_commits(self, files, add="-A"):
         for path, text in files.items():
             (self.wt / path).write_text(text)
-        self.git("add", "-A", cwd=self.wt)
+        self.git("add", add, cwd=self.wt)
         self.git("commit", "--quiet", "-m", "build", cwd=self.wt)
 
     def remote_branches(self):
@@ -296,6 +296,60 @@ class BuildTests(unittest.TestCase):
         self.assertIn("refused: protected_path", result.stderr)
         self.assertIn("forbids", result.stdout)
 
+    def test_finish_refuses_editing_the_file_a_run_command_names(self):
+        test_file = {"id": "c1", "run": "bash check.sh", "pass_when": {"exit": 0}}  # no `uses`
+        self.set_brief(dict(CHECK_BRIEF, checks=[test_file]))
+        self.gnocchi("prepare", "42")
+        self.agent_commits({"check.sh": "true\n"})
+        self.assertIn("refused: test_config_changed", self.gnocchi("finish", "42").stderr)
+
+    def test_forbid_catches_non_ascii_paths(self):
+        self.set_brief(dict(CHECK_BRIEF, forbid=["docs/"]))
+        self.gnocchi("prepare", "42")
+        (self.wt / "docs").mkdir()
+        self.agent_commits({"hello.py": 'print("hello")\n', "docs/résumé.md": "x\n"})
+        result = self.gnocchi("finish", "42")
+        self.assertIn("refused: protected_path", result.stderr)
+        self.assertIn("docs/résumé.md", result.stdout)
+
+    def test_files_made_by_setup_do_not_block_finish(self):
+        self.push_setup("touch setup-made.txt")
+        self.set_brief(CHECK_BRIEF, setup="touch setup-made.txt")
+        self.gnocchi("prepare", "42")
+        self.assertTrue((self.wt / "setup-made.txt").exists())
+        self.agent_commits({"hello.py": 'print("hello")\n'}, add="hello.py")
+        self.assertEqual(self.gnocchi("prepare", "42").returncode, 1)  # still refuses: real commits
+        result = self.gnocchi("finish", "42")
+        self.assertIn("Result: checks-passed", result.stdout, result.stderr)
+
+    def test_task_file_says_not_run_when_base_setup_failed(self):
+        self.push_setup("exit 1")
+        self.set_brief(CHECK_BRIEF, setup="exit 1")
+        self.gnocchi("prepare", "42")
+        task = (self.repo / ".gnocchi" / "builds" / "42" / "task.md").read_text()
+        self.assertIn("not run: setup failed", task)
+        self.assertNotIn("(fails today)", task)
+
+    def test_null_dependency_answer_is_a_refusal_not_a_crash(self):
+        self.set_brief(dict(CHECK_BRIEF, depends_on=[41]))
+        self.responses["api graphql"] = "null"
+        self.write_responses()
+        result = self.gnocchi("prepare", "42")
+        self.assertIn("refused: depends_on_unmerged", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_finish_after_merge_is_refused(self):
+        self.gnocchi("prepare", "42")
+        self.agent_commits({"hello.py": 'print("hello")\n'})
+        branch = f"gnocchi/42-{self.brief_id[:8]}"
+        self.responses[f"pr list --head {branch} --state all"] = json.dumps(
+            [{"url": "https://github.com/o/r/pull/7", "state": "MERGED", "labels": []}])
+        self.write_responses()
+        result = self.gnocchi("finish", "42")
+        self.assertIn("refused: already_built", result.stderr)
+        self.assertEqual(self.calls(("pr", "create")), [])
+        self.assertNotIn(branch, self.remote_branches())
+
     def test_finish_refuses_rigged_check_file(self):
         self.gnocchi("prepare", "42")
         self.agent_commits({"check.sh": "true\n"})
@@ -359,8 +413,8 @@ class BuildTests(unittest.TestCase):
         self.agent_commits({"hello.py": 'print("hey")\n'})
         self.assertIn("Result: checks_failed", self.gnocchi("finish", "42").stdout)
         branch = f"gnocchi/42-{self.brief_id[:8]}"
-        self.responses[f"pr list --head {branch} --state open"] = json.dumps(
-            [{"url": "https://github.com/o/r/pull/7", "labels": []}])
+        self.responses[f"pr list --head {branch} --state all"] = json.dumps(
+            [{"url": "https://github.com/o/r/pull/7", "state": "OPEN", "labels": []}])
         self.write_responses()
         self.agent_commits({"hello.py": 'print("hello")\n'})
         result = self.gnocchi("finish", "42")

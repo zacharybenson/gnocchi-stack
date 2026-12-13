@@ -79,6 +79,8 @@ def load(path):
         raise PostError(f"{path}: invalid brief:\n" + "\n".join(f"  - {p}" for p in problems))
     if "```" in block:
         raise PostError(f"{path}: the brief contains ``` which would break the posted code block")
+    if "<!--" in block or "-->" in block:
+        raise PostError(f"{path}: the brief contains an HTML comment marker (<!-- or -->), which GitHub hides")
     return data, block
 
 
@@ -164,11 +166,11 @@ def setup_marker(setup):
 
 def read_setup_marker(body):
     """The approved setup from a posted comment: a string, None (approved: no setup), or MISSING."""
-    match = SETUP_RE.search(body or "")
-    if not match:
+    found = SETUP_RE.findall(body or "")
+    if not found:
         return MISSING
     try:
-        value = json.loads(match.group(1))
+        value = json.loads(found[-1])
     except json.JSONDecodeError:
         return MISSING
     return value if value is None or isinstance(value, str) else MISSING

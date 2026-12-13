@@ -17,7 +17,9 @@ class GithubWriteTests(unittest.TestCase):
         for command in ("gh issue comment 4 --body hi", "cd x && gh pr merge 3", "gh label create approved",
                         "gh issue edit 42 --add-label approved", 'bash -c "gh pr create --fill"',
                         "gh api repos/o/r/issues/4/comments -f body=x", "gh api -X DELETE repos/o/r",
-                        "gh api graphql -f query='mutation { addComment }'"):
+                        "gh api graphql -f query='mutation { addComment }'",
+                        "gh -R owner/repo issue comment 42 -b hi", "gh --repo o/r pr create --fill",
+                        "gh --repo=o/r label create x", "gh -R o/r api repos/o/r/issues/1/comments -f body=x"):
             self.assertIsNotNone(ghguard.github_write(command), command)
 
     def test_reads_and_gnocchi_are_allowed(self):

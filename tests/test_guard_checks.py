@@ -98,6 +98,21 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(reasons({"docs/a.md": ("a", "b")}, brief), ["protected_path"])
         self.assertEqual(reasons({"src/export_csv.py": ("a", "b")}, brief), [])
 
+    def test_files_named_by_run_or_script_are_protected_without_uses(self):
+        brief = {"checks": [{"id": "c1", "run": "pytest tests/test_export.py", "pass_when": {"exit": 0}},
+                            {"id": "c2", "script": "python3 tools/verify.py\necho done", "pass_when": {"exit": 0}}]}
+        self.assertEqual(reasons({"tests/test_export.py": ("a", "b")}, brief), ["test_config_changed"])
+        self.assertEqual(reasons({"tools/verify.py": ("a", "b")}, brief), ["test_config_changed"])
+        self.assertEqual(reasons({"src/export.py": ("a", "b")}, brief), [])
+
+    def test_babel_key_and_dot_pytest_ini(self):
+        allowed = dict(BRIEF, may_change=["package.json"])
+        before = json.dumps({"dependencies": {}, "babel": {"presets": ["env"]}})
+        after = json.dumps({"dependencies": {}, "babel": {"plugins": ["strip-everything"]}})
+        self.assertEqual(reasons({"package.json": (before, after)}, allowed), ["test_config_changed"])
+        self.assertEqual(reasons({".pytest.ini": (None, "[pytest]\naddopts = -k nothing\n")}),
+                         ["test_config_changed"])
+
     def test_other_manifests_need_may_change(self):
         self.assertEqual(reasons({"requirements-dev.txt": ("a", "b")}), ["protected_path"])
         self.assertEqual(reasons({"go.mod": ("a", "b")}), ["protected_path"])
@@ -140,6 +155,12 @@ class CheckRunnerTests(unittest.TestCase):
         result = self.check('test -d "$GH_CONFIG_DIR" && [ -z "$(ls -A "$GH_CONFIG_DIR")" ] && echo empty',
                             {"stdout_contains": "empty"})
         self.assertTrue(result["passed"], result["log"])
+
+    def test_background_process_does_not_turn_success_into_a_timeout(self):
+        start = time.time()
+        result = self.check("sleep 30 & echo ok", {"stdout_contains": "ok"}, timeout_s=10)
+        self.assertTrue(result["passed"], result["log"])
+        self.assertLess(time.time() - start, 5)
 
     def test_setup(self):
         self.assertEqual(checks.run_setup(None, self.cwd)[0], True)
