@@ -13,11 +13,11 @@ depends on part k-1, and `--parent N` links them all from issue N.
 """
 import hashlib
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 from . import brief
+from . import gh as ghcli
 
 MARKER = "<!-- gnocchi:brief -->"
 LABELS = {
@@ -41,17 +41,10 @@ class PostError(RuntimeError):
 # --- gh -------------------------------------------------------------------
 
 def gh(args, repo=None, stdin=None):
-    cmd = ["gh", *args]
-    if repo:
-        cmd += ["--repo", repo]
     try:
-        result = subprocess.run(cmd, input=stdin, capture_output=True, text=True)
-    except FileNotFoundError:
-        raise PostError("the GitHub CLI `gh` isn't installed or isn't on PATH") from None
-    if result.returncode != 0:
-        detail = (result.stderr or result.stdout).strip()
-        raise PostError(f"`gh {' '.join(args[:2])}` failed: {detail}")
-    return result.stdout
+        return ghcli.gh(args, repo, stdin)
+    except ghcli.GhError as exc:
+        raise PostError(str(exc)) from None
 
 
 def issue_labels(number, repo):

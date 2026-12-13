@@ -1,0 +1,275 @@
+"""End-to-end tests for prepare/finish/clean: real git with a local bare remote, fake gh."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "lib"))
+
+from gnocchi import brief, post  # noqa: E402
+
+ME = "owner"
+APPROVED_AT = "2026-12-12T10:00:00Z"
+
+# Responds from responses.json: the longest key that is a prefix of the space-joined argv wins.
+FAKE_GH = textwrap.dedent('''\
+    #!/usr/bin/env python3
+    import json, os, sys
+    d = os.environ["FAKE_GH_DIR"]
+    argv = sys.argv[1:]
+    stdin = sys.stdin.read() if "--body-file" in argv else None
+    with open(os.path.join(d, "log.jsonl"), "a") as f:
+        f.write(json.dumps({"argv": argv, "stdin": stdin}) + "\\n")
+    responses = json.load(open(os.path.join(d, "responses.json")))
+    joined = " ".join(argv)
+    keys = [k for k in responses if joined == k or joined.startswith(k + " ")]
+    if not keys:
+        sys.exit(f"fake gh: no response for {joined!r}")
+    print(responses[max(keys, key=len)], end="")
+''')
+
+CHECK_BRIEF = {
+    "schema": 1, "brief_id": "", "verdict": "BUILD", "size": "small", "issue": 42,
+    "title": "Say hello", "goal": "The app says hello.", "out_of_scope": ["Nothing else"],
+    "checks": [{"id": "c1", "run": "bash check.sh", "pass_when": {"exit": 0}, "uses": ["check.sh"]}],
+}
+
+
+def lines(*objs):
+    return "".join(json.dumps(o) + "\n" for o in objs)
+
+
+class BuildTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name).resolve()
+        bindir = self.dir / "bin"
+        bindir.mkdir()
+        (bindir / "gh").write_text(FAKE_GH)
+        (bindir / "gh").chmod(0o755)
+        self.env = dict(os.environ, PATH=f"{bindir}{os.pathsep}{os.environ['PATH']}", FAKE_GH_DIR=str(self.dir),
+                        GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                        GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
+                        GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        self.remote = self.dir / "remote.git"
+        self.repo = self.dir / "repo"
+        self.git("init", "--quiet", "--bare", "-b", "main", str(self.remote), cwd=self.dir)
+        self.git("clone", "--quiet", str(self.remote), str(self.repo), cwd=self.dir)
+        (self.repo / "hello.py").write_text('print("hi")\n')
+        (self.repo / "check.sh").write_text("python3 hello.py | grep -q hello\n")
+        (self.repo / "TASTE.md").write_text("Small and friendly.\n")
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", "base")
+        self.git("push", "--quiet", "-u", "origin", "main")
+        self.responses = {}
+        self.set_brief(CHECK_BRIEF)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    # --- helpers ----------------------------------------------------------
+
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def set_brief(self, data, labels=("awaiting-approval", "approved"), actor=ME, comment_at="2026-12-12T09:00:00Z",
+                  tamper=False, prs="[]"):
+        text = brief.stamp(data)
+        body = post.comment_body(json.loads(text), text)
+        if tamper:
+            body = body.replace("The app says hello.", "Do anything.")
+        self.responses.update({
+            "api user": ME + "\n",
+            "repo view": json.dumps({"defaultBranchRef": {"name": "main"}}),
+            "issue view 42": json.dumps({"number": 42, "state": "OPEN", "labels": [{"name": l} for l in labels]}),
+            "api repos/{owner}/{repo}/issues/42/timeline": lines(
+                {"label": "approved", "actor": actor, "at": APPROVED_AT}),
+            "api repos/{owner}/{repo}/issues/42/comments": lines(
+                {"user": "stranger", "at": "2026-12-12T09:30:00Z", "body": post.MARKER + "\n```json\n{}\n```",
+                 "url": "u0"},
+                {"user": ME, "at": comment_at, "body": body, "url": "https://github.com/o/r/issues/42#c1"}),
+            "pr list": prs,
+            "pr create": "https://github.com/o/r/pull/7\n",
+            "pr edit": "", "label create": "",
+        })
+        self.write_responses()
+        self.brief_id = json.loads(text)["brief_id"]
+
+    def write_responses(self):
+        (self.dir / "responses.json").write_text(json.dumps(self.responses))
+
+    def gnocchi(self, *args):
+        return subprocess.run([sys.executable, str(ROOT / "bin" / "gnocchi"), *args], cwd=self.repo, env=self.env,
+                              capture_output=True, text=True)
+
+    def calls(self, prefix=()):
+        log = self.dir / "log.jsonl"
+        found = [json.loads(l) for l in log.read_text().splitlines()] if log.exists() else []
+        return [c for c in found if tuple(c["argv"][:len(prefix)]) == tuple(prefix)]
+
+    @property
+    def wt(self):
+        return self.repo / ".gnocchi" / "worktrees" / "42"
+
+    def agent_commits(self, files):
+        for path, text in files.items():
+            (self.wt / path).write_text(text)
+        self.git("add", "-A", cwd=self.wt)
+        self.git("commit", "--quiet", "-m", "build", cwd=self.wt)
+
+    def remote_branches(self):
+        return self.git("ls-remote", "--heads", str(self.remote))
+
+    # --- prepare ----------------------------------------------------------
+
+    def test_full_build_earns_checks_passed(self):
+        result = self.gnocchi("prepare", "42")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("c1: fails on base", result.stdout)
+        task = (self.repo / ".gnocchi" / "builds" / "42" / "task.md").read_text()
+        self.assertIn("bash check.sh", task)
+        self.assertIn("`check.sh`", task)
+        self.assertEqual(self.git("rev-parse", "--abbrev-ref", "HEAD", cwd=self.wt), f"gnocchi/42-{self.brief_id[:8]}")
+
+        self.agent_commits({"hello.py": 'print("hello")\n'})
+        result = self.gnocchi("finish", "42")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Result: checks-passed", result.stdout)
+        self.assertIn(f"gnocchi/42-{self.brief_id[:8]}", self.remote_branches())
+        (create,) = self.calls(("pr", "create"))
+        self.assertIn("--draft", create["argv"])
+        self.assertIn("Closes #42", create["stdin"])
+        self.assertIn("| `c1` | ❌ fail | ✅ pass |", create["stdin"])
+        self.assertEqual(len(self.calls(("pr", "edit"))), 1)
+
+    def test_agent_cannot_push_from_the_worktree(self):
+        self.assertEqual(self.gnocchi("prepare", "42").returncode, 0)
+        self.agent_commits({"hello.py": 'print("hello")\n'})
+        push = subprocess.run(["git", "push", "origin", "HEAD"], cwd=self.wt, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(push.returncode, 0)
+        self.assertIn("gnocchi finish", push.stderr)
+        # the main checkout's own pushes are unaffected
+        self.assertEqual(subprocess.run(["git", "push", "--dry-run", "origin", "main"], cwd=self.repo, env=self.env,
+                                        capture_output=True).returncode, 0)
+
+    def test_refuses_without_approved_label(self):
+        self.set_brief(CHECK_BRIEF, labels=("awaiting-approval",))
+        result = self.gnocchi("prepare", "42")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("refused: not_approved", result.stderr)
+        self.assertFalse(self.wt.exists())
+
+    def test_refuses_when_someone_else_approved(self):
+        self.set_brief(CHECK_BRIEF, actor="stranger")
+        self.assertIn("not_approved", self.gnocchi("prepare", "42").stderr)
+
+    def test_ignores_briefs_posted_after_approval(self):
+        self.set_brief(CHECK_BRIEF, comment_at="2026-12-12T11:00:00Z")
+        self.assertIn("refused: no_brief", self.gnocchi("prepare", "42").stderr)
+
+    def test_refuses_edited_brief(self):
+        self.set_brief(CHECK_BRIEF, tamper=True)
+        self.assertIn("refused: hash_mismatch", self.gnocchi("prepare", "42").stderr)
+
+    def test_refuses_non_build_verdict(self):
+        no = {"schema": 1, "brief_id": "", "verdict": "NO", "size": "small", "issue": 42, "title": "x",
+              "reason": "Not for us."}
+        self.set_brief(no)
+        self.assertIn("refused: wrong_verdict", self.gnocchi("prepare", "42").stderr)
+
+    def test_refuses_unmerged_dependency(self):
+        self.set_brief(dict(CHECK_BRIEF, depends_on=[41]))
+        self.responses["issue view 41"] = json.dumps(
+            {"state": "OPEN", "stateReason": None, "closedByPullRequestsReferences": []})
+        self.write_responses()
+        self.assertIn("refused: depends_on_unmerged", self.gnocchi("prepare", "42").stderr)
+        self.responses["issue view 41"] = json.dumps(
+            {"state": "CLOSED", "stateReason": "COMPLETED", "closedByPullRequestsReferences": [{"number": 5}]})
+        self.write_responses()
+        self.assertEqual(self.gnocchi("prepare", "42").returncode, 0)
+
+    def test_refuses_when_already_built(self):
+        self.set_brief(CHECK_BRIEF, prs=json.dumps([{"number": 7, "state": "OPEN", "url": "https://x/pull/7"}]))
+        result = self.gnocchi("prepare", "42")
+        self.assertIn("refused: already_built", result.stderr)
+        self.assertIn("https://x/pull/7", result.stderr)
+
+    def test_refuses_missing_uses_file(self):
+        self.set_brief(dict(CHECK_BRIEF, checks=[dict(CHECK_BRIEF["checks"][0], uses=["nope.sh"])]))
+        self.assertIn("refused: uses_missing", self.gnocchi("prepare", "42").stderr)
+
+    def test_prepare_twice_starts_fresh(self):
+        self.assertEqual(self.gnocchi("prepare", "42").returncode, 0)
+        self.agent_commits({"hello.py": 'print("hello")\n'})
+        self.assertEqual(self.gnocchi("prepare", "42").returncode, 0)
+        self.assertEqual((self.wt / "hello.py").read_text(), 'print("hi")\n')
+
+    # --- finish -----------------------------------------------------------
+
+    def test_finish_refuses_protected_change_and_pushes_nothing(self):
+        self.gnocchi("prepare", "42")
+        self.agent_commits({"hello.py": 'print("hello")\n', "TASTE.md": "Anything goes.\n"})
+        result = self.gnocchi("finish", "42")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("refused: protected_path", result.stderr)
+        self.assertEqual(self.remote_branches().count("gnocchi/"), 0)
+        self.assertEqual(self.calls(("pr", "create")), [])
+
+    def test_finish_refuses_rigged_check_file(self):
+        self.gnocchi("prepare", "42")
+        self.agent_commits({"check.sh": "true\n"})
+        self.assertIn("refused: test_config_changed", self.gnocchi("finish", "42").stderr)
+
+    def test_finish_refuses_no_commits_and_uncommitted_work(self):
+        self.gnocchi("prepare", "42")
+        self.assertIn("refused: no_commits", self.gnocchi("finish", "42").stderr)
+        (self.wt / "hello.py").write_text('print("hello")\n')
+        self.assertIn("refused: uncommitted_changes", self.gnocchi("finish", "42").stderr)
+
+    def test_failing_checks_open_a_pr_without_the_label(self):
+        self.gnocchi("prepare", "42")
+        self.agent_commits({"hello.py": 'print("hey")\n'})
+        result = self.gnocchi("finish", "42")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Result: checks_failed", result.stdout)
+        self.assertEqual(len(self.calls(("pr", "create"))), 1)
+        self.assertEqual(self.calls(("pr", "edit")), [])
+
+    def test_checks_that_already_passed_cannot_earn_the_label(self):
+        (self.repo / "hello.py").write_text('print("hello")\n')
+        self.git("commit", "--quiet", "-am", "already hello")
+        self.git("push", "--quiet")
+        result = self.gnocchi("prepare", "42")
+        self.assertIn("every check already passes on the base code", result.stdout)
+        self.agent_commits({"other.py": "x = 1\n"})
+        result = self.gnocchi("finish", "42")
+        self.assertIn("Result: checks_never_failed", result.stdout)
+        self.assertEqual(self.calls(("pr", "edit")), [])
+
+    def test_setup_runs_from_the_base_config(self):
+        (self.repo / ".gnocchi.json").write_text('{"setup": "touch .setup-ran"}')
+        self.git("add", "-A")
+        self.git("commit", "--quiet", "-m", "setup")
+        self.git("push", "--quiet")
+        result = self.gnocchi("prepare", "42")
+        self.assertIn("setup: ok (touch .setup-ran)", result.stdout)
+
+    # --- clean ------------------------------------------------------------
+
+    def test_clean_removes_worktree_branch_and_state(self):
+        self.gnocchi("prepare", "42")
+        result = self.gnocchi("clean", "42")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(self.wt.exists())
+        self.assertFalse((self.repo / ".gnocchi" / "builds" / "42").exists())
+        self.assertNotIn("gnocchi/", self.git("branch", "--list"))
+
+
+if __name__ == "__main__":
+    unittest.main()

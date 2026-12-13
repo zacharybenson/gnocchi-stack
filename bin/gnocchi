@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 from gnocchi import VERSION  # noqa: E402
 from gnocchi import brief  # noqa: E402
+from gnocchi import build  # noqa: E402
 from gnocchi import post  # noqa: E402
 
 
@@ -73,6 +74,13 @@ def main(argv=None):
     p_post.add_argument("--parent", type=int, metavar="N", help="issue the part files were split from; it gets a comment linking them")
     p_post.add_argument("--repo", metavar="OWNER/NAME", help="GitHub repo (default: the current directory's repo)")
     p_post.set_defaults(func=lambda a: post.run(a))
+
+    for name, about in (("prepare", "start a build: check your approved brief, make a worktree, run checks on the base code"),
+                        ("finish", "end a build: guard the diff, run checks on the new code, push, open a draft PR"),
+                        ("clean", "remove a build's worktree, local branch and state (not the PR)")):
+        p_build = sub.add_parser(name, help=about)
+        p_build.add_argument("issue", help="issue number, e.g. 42 or #42")
+        p_build.set_defaults(func=lambda a, name=name: build.run(name, a))
 
     args = parser.parse_args(argv)
     if not args.command:
