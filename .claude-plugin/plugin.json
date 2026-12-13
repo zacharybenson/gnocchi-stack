@@ -9,5 +9,6 @@
   "agents": [
     "./vendor/pstack/agents/poteto-agent.md",
     "./vendor/pstack/agents/comment-sicko.md"
-  ]
+  ],
+  "icon": "./assets/icon.png"
 }

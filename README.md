@@ -1,6 +1,17 @@
-# gnocchi-stack
+<p align="center"><img src="assets/banner.svg" alt="gnocchi-stack: Judge first. Build second." width="100%"></p>
 
-Judge every feature before you build it, then build the approved ones with PSTACK.
+AI coding agents build whatever you ask. **gnocchi-stack asks whether to build it first.** Every feature gets a short multiple-choice interview and a verdict (BUILD, SHRINK, NOT YET or NO) grounded in your own `TASTE.md`. Only the approved ones get built, by [PSTACK](https://github.com/cursor/plugins/tree/main/pstack), as draft PRs that have to prove themselves with checks.
+
+```
+/plugin marketplace add zacharybenson/gnocchi-stack
+```
+
+<p align="center"><img src="assets/demo.svg" alt="Walkthrough: the judge says NO to user accounts, citing TASTE.md; then it judges CSV export as BUILD, and the build opens a draft PR labeled checks-passed" width="100%"></p>
+<p align="center"><sub>Illustrated walkthrough (8 steps, about 48 seconds). A screen recording of a real run is coming.</sub></p>
+
+## How it works
+
+<p align="center"><img src="assets/flow.svg" alt="Idea or issue → /judge → BUILD, SHRINK, NOT YET or NO → you approve → /build with PSTACK → draft PR labeled checks-passed" width="100%"></p>
 
 Gnocchi are potato dumplings: a nod to Lauren Tan's PSTACK (her handle is poteto), and the G is for Garry Tan's gstack.
 
@@ -11,14 +22,14 @@ Gnocchi are potato dumplings: a nod to Lauren Tan's PSTACK (her handle is poteto
 - `vendor/gstack/`: three unchanged office-hours sections from [gstack](https://github.com/garrytan/gstack) (MIT, Garry Tan).
 - `bin/gnocchi`: a small Python 3.9+ tool (standard library only) that does the plain-code steps.
 
-Exact upstream commits are in `UPSTREAM.lock`. Licenses are in `LICENSES/`.
+Exact upstream commits are in `UPSTREAM.lock`. Licenses are in `LICENSES/`. The 🥟 artwork is from [Noto Emoji](https://github.com/googlefonts/noto-emoji) (Apache 2.0).
 
 ## Install (Claude Code)
 ```
-/plugin marketplace add <path-or-github-url-of-this-repo>
+/plugin marketplace add zacharybenson/gnocchi-stack
 /plugin install gnocchi-stack@gnocchi-stack
 ```
-Commands are namespaced under the plugin, for example `/gnocchi-stack:poteto-mode`.
+Then run `/gnocchi-stack:setup` in your repo. Commands are namespaced under the plugin, for example `/gnocchi-stack:judge`.
 
 ## Run the tests
 ```
