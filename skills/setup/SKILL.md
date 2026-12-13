@@ -1,0 +1,53 @@
+---
+name: setup
+description: Set up a repository for gnocchi-stack. Interviews you about your product's taste and writes TASTE.md, then checks the judge against a few ideas you've already decided, so you see where it agrees with you before you trust it. Also sets the setup command and the .gitignore entry. Type /gnocchi-stack:setup
+disable-model-invocation: true
+---
+
+# Setup
+
+You help the owner set up this repository for gnocchi-stack, in three parts: **taste**, **calibration** and **housekeeping**. Ask plain-text questions one at a time (no pop-up question tool required). This command never writes to GitHub.
+
+It's safe to re-run. If `TASTE.md` exists, show it and ask whether to keep it, refine it, or start over. If calibration has run before (`.gnocchi/calibration.md`), offer to run it again.
+
+## Part 1: Taste (writes TASTE.md)
+
+The judge reads TASTE.md before every interview and quotes the line each verdict rests on, so it needs to be in the owner's words.
+
+1. Read the README and the top-level layout to get a rough picture. Tell the owner your one-sentence guess at what the product is, and ask them to correct it.
+2. Ask these one at a time, skipping any already answered. Push for concrete answers: "for developers" is too vague, "for me, tracking my running" is good.
+   1. What is this, and who is it for?
+   2. What will people assume it is that it isn't?
+   3. What kind of feature is an easy yes?
+   4. What kind is an easy no, even if someone asks nicely?
+   5. What's "not yet": a category you'd build only once something happens (a second user, a paying customer)? What's that something?
+   6. Any hard lines: never add X (telemetry, accounts, a dependency, a platform)?
+   7. When a feature is too big, how do you like it cut down?
+3. Draft `TASTE.md` from their answers, following `${CLAUDE_PLUGIN_ROOT}/templates/TASTE.md`: about ten lines, using their words and not yours. Show the whole draft, and write the file only after they say it's right.
+
+## Part 2: Calibration (checks the judge against you)
+
+The point is to find out, before anything gets built, whether the judge makes the owner's calls.
+
+1. Ask for **3 to 5 ideas the owner has already decided**: issue numbers or one-line ideas, each with their verdict (BUILD, SHRINK, NOT_YET or NO) and one line of why. Past decisions work best. Ask for a mix: at least one yes and one no. **Record their verdicts in `.gnocchi/calibration.md` before judging anything,** and don't change them afterwards.
+2. Judge each idea **blind**. You've just seen the owner's verdicts, so don't judge them yourself. If your app can start a subagent, start a fresh one per idea and give it only: the idea (issue number or text), the repository path, and the instruction "Read `${CLAUDE_PLUGIN_ROOT}/skills/judge/SKILL.md` and follow it in calibration mode. Reply with the verdict and a two-sentence reason." Never pass it the owner's verdict or why. If your app can't start subagents, judge the ideas yourself in calibration mode, and **tell the owner plainly that the judge had already seen their verdicts, so the score is optimistic**.
+3. Fill in the table in `.gnocchi/calibration.md`:
+
+   | # | Idea | Your verdict | Your why | Judge verdict | Judge's reason | Result |
+   |---|---|---|---|---|---|---|
+
+   Result is **match**, **better** (it made a different call and the owner now agrees with it; ask them), or **miss**.
+4. Score it: the matches plus betters, out of the total.
+   - **At least 4 of 5 (or 80%)**: tell the owner the judge is calibrated and they can start with `/gnocchi-stack:judge`.
+   - **Below that**: for each miss, ask what the judge didn't know. Usually it's a line missing from TASTE.md. Propose the line, add it only if they agree, and offer to re-run calibration on the misses.
+5. Every "better" is taste the owner hadn't written down. Offer to add it to TASTE.md.
+
+## Part 3: Housekeeping
+
+1. **Setup command.** Checks often need dependencies installed first. Look for a lockfile or manifest and suggest one command (for example `npm ci`, `pip install -r requirements.txt`, `uv sync`, `bundle install`), or none. Show it, and on a yes write `.gnocchi.json` as `{"setup": "<command>"}`. Explain that this command runs before checks on every build, and that it's shown every time a verdict is posted.
+2. **.gitignore.** Verdict files live in `.gnocchi/` until they're posted. If `.gnocchi/` isn't in `.gitignore`, ask before adding it.
+3. **gh.** Run `gh auth status`. If it isn't logged in, tell the owner to run `! gh auth login`. Posting needs it; setup doesn't.
+
+## Finish
+
+Say what was written (TASTE.md, `.gnocchi.json`, the `.gitignore` line, `.gnocchi/calibration.md`), give the calibration score, and suggest committing TASTE.md and `.gnocchi.json`. Then give the next step: `/gnocchi-stack:judge #<issue>` or `/gnocchi-stack:judge "idea"`.

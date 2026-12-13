@@ -75,6 +75,14 @@ Then run `gnocchi validate --stamp <path>`. If it reports problems, fix the file
 
 **More than one brief.** If a big idea should be built in pieces, write one file per piece (`<name>-part1.json`, `<name>-part2.json`, …) in build order. Leave out `issue` and leave `depends_on` empty in every part: `post-verdict` creates one issue per part and makes each part depend on the one before. Tell the owner the order, and if the idea came from issue `#N`, tell them to post with `--parent N`.
 
+## Calibration mode
+
+`/gnocchi-stack:setup` uses this to check your calls against the owner's. In calibration mode:
+- Do "Before the first question" as usual (schema, TASTE.md, the request, past decisions), but **ask no questions**. Decide from that evidence alone.
+- Skip the dial and the interview. Give a verdict and a two-sentence reason, quoting the TASTE.md line it rests on, if there is one.
+- **Don't look at the owner's verdict for this idea** until you've given yours.
+- Write no verdict file and don't run `gnocchi validate`. Setup records the result.
+
 ## Finish
 
 Show the owner, in plain English:

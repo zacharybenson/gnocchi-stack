@@ -4,7 +4,7 @@ Judge every feature before you build it, then build the approved ones with PSTAC
 
 Gnocchi are potato dumplings: a nod to Lauren Tan's PSTACK (her handle is poteto), and the G is for Garry Tan's gstack.
 
-> Status: early v0. Working so far: the bundled stacks, `/gnocchi-stack:judge`, `/gnocchi-stack:post-verdict`, and `gnocchi validate` / `hash` / `post` (see [BRIEF.md](BRIEF.md)). Next: `build`, after the judge passes its 5-idea test.
+> Status: early v0. Working so far: the bundled stacks, `/gnocchi-stack:setup`, `/gnocchi-stack:judge`, `/gnocchi-stack:post-verdict`, and `gnocchi validate` / `hash` / `post` (see [BRIEF.md](BRIEF.md)). Next: `build`, once calibration passes on a real repo.
 
 ## What it bundles
 - `vendor/pstack/`: an unchanged copy of [PSTACK](https://github.com/cursor/plugins/tree/main/pstack)'s Claude Code build (MIT, Lauren Tan).
@@ -31,7 +31,9 @@ python3 -m unittest discover -s tests
 - If you also have gstack or PSTACK installed separately, you'll see similar commands under both names.
 
 ## Set up a repo to judge
-1. Copy [`templates/TASTE.md`](templates/TASTE.md) to your repo root and fill it in (about ten lines, your words).
-2. If your checks need dependencies installed first, copy [`templates/gnocchi.json`](templates/gnocchi.json) to `.gnocchi.json` and set `setup` (or leave it out).
-3. Add `.gnocchi/` to `.gitignore`. Verdict files live there until you post them.
-4. Run `/gnocchi-stack:judge #<issue>`, then `/gnocchi-stack:post-verdict .gnocchi/verdicts/<issue>.json`.
+Run `/gnocchi-stack:setup` in the repo. It:
+1. interviews you about your product's taste and writes `TASTE.md` (about ten lines, in your words; the judge quotes it in every verdict)
+2. calibrates the judge: you give 3 to 5 ideas you've already decided, the judge decides them blind, and you see where it agrees with you (aim for 4 of 5; misses usually mean a line missing from TASTE.md)
+3. sets the `.gnocchi.json` setup command for checks, and adds `.gnocchi/` to `.gitignore` if you agree
+
+Then: `/gnocchi-stack:judge #<issue>`, then `/gnocchi-stack:post-verdict .gnocchi/verdicts/<issue>.json`.
