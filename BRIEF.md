@@ -18,6 +18,11 @@ A check is a command plus a pass condition. A build earns the `checks-passed` la
 - `pass_when` is exactly one of `{"exit": 0}`, `{"stdout_contains": "literal"}` or `{"stdout_matches": "regex"}`.
 - `uses` lists the test or fixture files a check runs. They must already exist on the base branch, and the build may not change them.
 
+`gnocchi validate`, run inside the repo, also checks the brief against it: `uses` files and the files a `run` names must exist, `files_hint` must point into folders that exist, and commands may not contain hidden control characters.
+
+## Out of scope and `forbid`
+`out_of_scope` is prose for people. `forbid` is its enforceable part: paths, globs or folders (ending in `/`) the build must not change. `finish` refuses a build that touches them.
+
 ## Fingerprint
 `brief_id` is a SHA-256 of the brief's JSON text as posted, with LF line endings and the `brief_id` value blanked. `gnocchi validate --stamp` fills it in. Never compute it by hand. If anyone edits a brief after it's stamped, the fingerprint stops matching and the build refuses it.
 

@@ -46,7 +46,6 @@ class Refused(RuntimeError):
         self.reason = reason
 
 
-# --- git and paths --------------------------------------------------------
 
 def git(args, cwd, check=True):
     result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True)
@@ -98,7 +97,6 @@ def run_in_fresh_copy(root, sha, setup, checks, logs, label):
         git(["worktree", "prune"], root, check=False)
 
 
-# --- the approved brief, read fresh from GitHub ---------------------------
 
 def approved_at(issue, me):
     """When you added the `approved` label that's on the issue now, or None if the current one isn't yours."""
@@ -189,7 +187,6 @@ def approved_brief(issue, root):
     return Approved(me, default, base_sha, data, comment_url, setup, branch)
 
 
-# --- prepare --------------------------------------------------------------
 
 def task_text(ap, issue, wt, base_setup_ok, base):
     data = ap.data
@@ -258,7 +255,7 @@ def prepare(issue, force=False, out=print):
     out(f"Base {ap.default} @ {ap.base_sha[:8]}: running setup and checks on today's code...")
     setup_ok, base = run_in_fresh_copy(root, ap.base_sha, ap.setup, ap.data["checks"], bdir / "logs", "base")
     if ap.setup:
-        checkmod.run_setup(ap.setup, wt)  # so the agent's worktree has its dependencies
+        checkmod.run_setup(ap.setup, wt)
     (bdir / "state.json").write_text(json.dumps({"issue": issue, "branch": ap.branch}) + "\n", encoding="utf-8")
     task = bdir / "task.md"
     task.write_text(task_text(ap, issue, wt, setup_ok, base), encoding="utf-8")
@@ -275,7 +272,6 @@ def prepare(issue, force=False, out=print):
     out(f"\nWorktree: {wt}\nBranch:   {ap.branch}\nTask:     {task}")
 
 
-# --- finish ---------------------------------------------------------------
 
 def _mark(passed):
     return "✅ pass" if passed else "❌ fail"
@@ -366,7 +362,6 @@ def finish(issue, out=print):
     out(f"Result: {outcome}" + (f" ({reason})" if reason else ""))
 
 
-# --- clean ----------------------------------------------------------------
 
 def clean(issue, quiet=False, out=print):
     root = repo_root()

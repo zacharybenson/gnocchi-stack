@@ -4,8 +4,9 @@ A build must not be able to pass by changing how it's tested. So it refuses:
 - protected paths (.github/, vendor/, skills/judge/, .gnocchi/, TASTE.md, .gnocchi.json)
 - the files a check runs (`uses`)
 - test runner config files (jest/vitest/pytest/tox/... config, conftest.py)
-- the test parts of manifests (package.json scripts, pyproject/setup.cfg test tables,
-  Makefile test targets; Makefile variables, includes and rules unless may_change names it)
+- the test parts of manifests: package.json scripts and test keys; in pyproject.toml and
+  setup.cfg, any section that isn't a dependency table (a [tool.*] table can change how tests
+  run); Makefile test targets, and its variables, includes and rules unless may_change names it
 - any other dependency-manifest change, unless the brief's `may_change` names the file
 - a lockfile change, unless its manifest is in `may_change`
 - anything the brief's `forbid` list names
@@ -26,8 +27,6 @@ TEST_CONFIG_PATTERNS = (
     ".nycrc*", ".c8rc*", "phpunit.xml*", ".rspec", "spec_helper.rb", "rails_helper.rb",
 )
 PACKAGE_JSON_TEST_KEYS = ("scripts", "jest", "vitest", "mocha", "ava", "c8", "nyc")
-# Under may_change, only these sections may change; anything else (any [tool.*] table, or
-# top-level dotted keys) could change how tests run, so it counts as test config.
 PYPROJECT_DEPENDENCY_TABLES = ("project", "build-system", "dependency-groups", "tool.poetry.dependencies",
                                "tool.poetry.dev-dependencies", "tool.poetry.group", "tool.uv.sources")
 SETUP_CFG_DEPENDENCY_SECTIONS = ("metadata", "options")

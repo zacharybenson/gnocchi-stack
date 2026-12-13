@@ -6,13 +6,13 @@ disable-model-invocation: true
 
 # Setup
 
-You help the owner set up this repository for gnocchi-stack, in three parts: **taste**, **calibration** and **housekeeping**. Ask every question the way `${CLAUDE_PLUGIN_ROOT}/QUESTIONS.md` says: read it first. Open with the map (what setup produces: TASTE.md, a calibration score and `.gnocchi.json`, about 12 questions, about 10 minutes). Use multiple choice with a counter and a `Decides:` line, and show the TASTE.md draft filling in after each answer. This command never writes to GitHub.
+Set up this repository for gnocchi-stack in three parts: **taste**, **calibration** and **housekeeping**. Ask the way `${CLAUDE_PLUGIN_ROOT}/QUESTIONS.md` says (read it first). The opening map: TASTE.md, a calibration score and `.gnocchi.json`; about 12 questions; about 10 minutes. After each taste answer, show the TASTE.md draft so far.
 
 It's safe to re-run. If `TASTE.md` exists, show it and ask whether to keep it, refine it, or start over. If calibration has run before (`.gnocchi/calibration.md`), offer to run it again.
 
 ## Part 1: Taste (writes TASTE.md)
 
-The judge reads TASTE.md before every interview and quotes the line each verdict rests on, so it needs to be in the owner's words.
+The judge quotes TASTE.md in every verdict, so it has to be in the owner's words.
 
 1. Read the README and the top-level layout to get a rough picture. Tell the owner your one-sentence guess at what the product is, and ask them to correct it.
 2. Ask these in order, as multiple-choice questions written from what you saw in the repo, skipping any already answered. Push for concrete answers: "for developers" is too vague, "for me, tracking my running" is good. Each one decides one line of TASTE.md:
@@ -44,10 +44,13 @@ The point is to find out, before anything gets built, whether the judge makes th
 
 ## Part 3: Housekeeping
 
-1. **Setup command.** Checks often need dependencies installed first. Look for a lockfile or manifest and suggest one command (for example `npm ci`, `pip install -r requirements.txt`, `uv sync`, `bundle install`), or none. Show it, and on a yes write `.gnocchi.json` as `{"setup": "<command>"}`. Explain that this command runs before checks on every build, and that it's shown every time a verdict is posted.
+1. **Setup command.** Checks often need dependencies installed first. Look for a lockfile or manifest and suggest one command (for example `npm ci`, `pip install -r requirements.txt`, `uv sync`, `bundle install`), or none. On a yes, write `.gnocchi.json` as `{"setup": "<command>"}`. It runs before the checks on every build, and every posted verdict shows it.
 2. **.gitignore.** Verdict files live in `.gnocchi/` until they're posted. If `.gnocchi/` isn't in `.gitignore`, ask before adding it.
 3. **gh.** Run `gh auth status`. If it isn't logged in, tell the owner to run `! gh auth login`. Posting needs it; setup doesn't.
 
 ## Finish
 
-Say what was written (TASTE.md, `.gnocchi.json`, the `.gitignore` line, `.gnocchi/calibration.md`), give the calibration score, and suggest committing TASTE.md and `.gnocchi.json`. Then give the next step: `/gnocchi-stack:judge #<issue>` or `/gnocchi-stack:judge "idea"`.
+Say what was written (TASTE.md, `.gnocchi.json`, the `.gitignore` line, `.gnocchi/calibration.md`) and give the calibration score. Then tell the owner:
+- **Commit and push TASTE.md and `.gnocchi.json` to the default branch before posting any verdict.** Builds read the setup command from there, and refuse if it differs from the one shown when the verdict was posted.
+- From now on, in this repo, the AI can't write to GitHub directly. The plugin's hook blocks it, so posting goes through `gnocchi post`.
+- The next step: `/gnocchi-stack:judge #<issue>` or `/gnocchi-stack:judge "idea"`.

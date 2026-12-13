@@ -6,28 +6,16 @@ disable-model-invocation: true
 
 # Post a verdict
 
-You are only the messenger here. The plain `gnocchi post` script does all the posting; your job is to run it, show the owner its preview **unchanged**, and pass their answer back. Never write the comment, labels or issue yourself.
+The `gnocchi post` script does the posting. You run it, show the owner its preview, and pass their answer back.
 
-## Steps
+1. **Files.** Use the path(s) given. `#N` means `.gnocchi/verdicts/N.json`. With no path, list `.gnocchi/verdicts/` and ask which one. Part files go in one call, in order.
 
-1. **Find the file(s).** Use the path(s) the owner gave. If they gave `#N`, use `.gnocchi/verdicts/N.json`. If they gave nothing, list `.gnocchi/verdicts/` and ask which one. Part files (`<name>-part1.json`, `-part2.json`, …) are posted together, in order, in one call.
+2. **Preview.** From the repo root: `gnocchi post <file> [<file> ...] [--parent N]`. It posts nothing; it prints the preview and a command with an approval code. On an error, show it and stop. Fixing a brief means re-judging it.
 
-2. **Preview.** Run from the repository root:
-   ```
-   gnocchi post <file> [<file> ...] [--parent N]
-   ```
-   Use `--parent N` when the parts came from issue `#N`. The script posts nothing yet: it validates the brief, prints the preview, and exits with code 2 and an approval code. If it exits with 1, show the error and stop. Don't edit or re-stamp the file to get past a refusal; send the owner back to `/gnocchi-stack:judge`.
+3. **Show the whole preview exactly as printed**, in a code block. Every `setup`, `run` and `script` line in it will run on the owner's machine at build time. Ask: *"Type `approve` to post this as you, or tell me what's wrong."*
 
-3. **Show the whole preview to the owner, exactly as printed**, in a code block. Don't summarize or shorten it. Every `setup`, `run` and `script` line in it is a command that will run on their machine at build time. Then ask, in plain text: *"Type `approve` to post this as you, or tell me what's wrong."*
+4. **Only if the reply is exactly `approve`**, run the printed command as is. "Yes" or "looks good" isn't `approve`: ask again. Never decide this for the owner. The approval code only proves nothing changed since the preview; it can't tell who said yes.
 
-4. **Only if the owner's reply is exactly `approve`**, run the command the preview printed, with its `--approve <code>`. Anything else, including "yes" or "looks good", means: don't post, and ask them to type `approve` if they meant it. Never type `approve` on their behalf, and never reuse a code from an earlier preview. If the code doesn't match, something changed after the preview: preview again from step 2.
+5. **Report** the issue number(s) and labels. For BUILD or SHRINK, the owner adds `approved` on GitHub by hand, then runs `/gnocchi-stack:build #N`.
 
-5. **Report** what the script printed (the issue number(s) and labels). For BUILD or SHRINK, the next step is the owner's: add the `approved` label on GitHub by hand, then run `/gnocchi-stack:build #N`.
-
-## Notes
-- For a typed idea, the script creates the issue first and writes its number back into the verdict file (re-stamping it), so a re-run won't create a second issue.
-- Each issue ends up with exactly one of `awaiting-approval`, `not-yet` or `declined`. The script creates these labels if the repo doesn't have them. Posting a new verdict also removes `approved`, so the owner approves each brief, not the issue.
-- The comment records the setup command shown in the preview. If the setup command on the main branch changes before the build, the build refuses until the verdict is posted again.
-- If posting fails partway, run the same preview again: part files that already got an issue reuse it.
-- If the preview's command includes `--repo` or `--parent`, keep them exactly; the approval code covers them.
-- Posting uses the owner's own `gh` login. If `gh` isn't logged in, tell them to run `! gh auth login`.
+If posting fails partway, run the preview again. It reuses issues already created and skips parts already posted.

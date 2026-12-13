@@ -37,7 +37,7 @@ python3 -m unittest discover -s tests
 ```
 
 ## Requirements and limits
-- Python 3.9+, `git`, and the GitHub CLI (`gh`), logged in.
+- Python 3.9+, `git` 2.20+, and the GitHub CLI (`gh`), logged in.
 - The plugin ships a `bin/` folder, so claude.ai and Cowork won't install it. Use the Claude Code CLI, Conductor or Cursor.
 - If you also have gstack or PSTACK installed separately, you'll see similar commands under both names.
 
@@ -54,3 +54,9 @@ Then for each feature:
 4. `/gnocchi-stack:build #<issue>`: PSTACK builds it in a worktree, and you get a draft PR, labeled `checks-passed` if every check passes now and at least one failed before
 
 Builds run attended, in your session. Nothing merges by itself.
+
+## What's enforced by code, not by asking nicely
+- **The AI can't write to GitHub** in a repo set up for gnocchi (one with `TASTE.md`, `.gnocchi.json` or `.gnocchi/`). A Claude Code hook blocks `gh` writes; posting goes through `gnocchi post` (after you type `approve`) and `gnocchi finish`. The hook matches command text, so it stops mistakes, not a determined workaround. Cursor and Conductor don't run it.
+- **A brief can't be swapped.** The build reads your latest verdict comment from GitHub. It refuses a comment that was edited, an `approved` label you didn't add, a newer verdict posted after approval, or a setup command that changed since you approved it.
+- **A build can't grade itself.** `finish` ignores everything in the build's folder and re-runs the checks in fresh checkouts of the old and new commits. It refuses changes to the checks' files, test config, protected paths and the brief's `forbid` paths.
+- **Not a sandbox.** Setup and checks run as you, on your machine, with `gh` logged out and tokens stripped from the environment. Review what you approve. Unattended, isolated builds are for v1 (GitHub runners).

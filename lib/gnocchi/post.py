@@ -43,7 +43,6 @@ class PostError(RuntimeError):
     pass
 
 
-# --- gh -------------------------------------------------------------------
 
 def gh(args, repo=None, stdin=None):
     try:
@@ -52,13 +51,16 @@ def gh(args, repo=None, stdin=None):
         raise PostError(str(exc)) from None
 
 
+def require_issue(number, repo):
+    issue_labels(number, repo)
+
+
 def issue_labels(number, repo):
     out = gh(["issue", "view", str(number), "--json", "number,state,labels"], repo)
     info = json.loads(out)
     return info.get("state", ""), [l["name"] for l in info.get("labels", [])]
 
 
-# --- loading and preview --------------------------------------------------
 
 def load(path):
     try:
@@ -153,7 +155,6 @@ def preview(paths, briefs, setup, parent, repo=None):
     return "\n".join(lines)
 
 
-# --- posting --------------------------------------------------------------
 
 def setup_marker(setup):
     """A hidden line recording the setup command the owner approved (JSON, with '>' escaped)."""
@@ -222,7 +223,8 @@ def comment_body(data, block, setup=None):
 
 
 def _restamp(path, data):
-    """Re-stamp after adding the issue or depends_on, changing only the JSON block in the file."""
+    """Re-stamp after adding the issue or depends_on, and save it now so a re-run reuses the issue.
+    Only the JSON block in the file changes."""
     text = brief.stamp(data)
     original = Path(path).read_text(encoding="utf-8")
     Path(path).write_text(brief.replace_block(original, text), encoding="utf-8")
@@ -276,7 +278,7 @@ def post(paths, repo=None, parent=None, setup=None, out=print):
     briefs = [data for data, _ in loaded]
     for b in briefs:
         if "issue" in b:
-            issue_labels(b["issue"], repo)  # fails early if the issue doesn't exist
+            require_issue(b["issue"], repo)
 
     ensure_labels(repo, {LABELS[b["verdict"]] for b in briefs})
     posted = []
@@ -295,7 +297,7 @@ def post(paths, repo=None, parent=None, setup=None, out=print):
             data = dict(data, depends_on=[*(data.get("depends_on") or []), previous])
             changed = True
         if changed:
-            data, block = _restamp(path, data)  # saved now, so a re-run reuses the issue
+            data, block = _restamp(path, data)
         elif already_posted(data["issue"], data["brief_id"], repo):
             out(f"already posted on #{data['issue']}; left as is")
             posted.append(data["issue"])
